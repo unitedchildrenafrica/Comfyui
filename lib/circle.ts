@@ -211,10 +211,20 @@ export function buildRows(
     });
   }
 
-  const next = (r: CircleRow) => (r.nextCharge ? r.nextCharge.slice(0, 10) : "9999");
+  // nach dem Countdown-Datum: am längsten offene / am frühesten fällige zuerst
+  const next = (r: CircleRow) => dueDate(r)?.slice(0, 10) ?? "9999";
   return rows.sort(
     (a, b) => Number(b.state === "contact") - Number(a.state === "contact") || next(a).localeCompare(next(b)) || a.name.localeCompare(b.name, "de"),
   );
+}
+
+/**
+ * Datum, auf das der Countdown „Tage“ zählt: Hat das Mitglied gezahlt und ist für diese Zahlung noch nicht
+ * angeschrieben, zählt er ab dem Zahltag weiter ins Minus (0, -1, -2 …). Erst nach „Angeschrieben ✓“
+ * zählt er auf die nächste Zahlung.
+ */
+export function dueDate(r: Pick<CircleRow, "state" | "lastCharge" | "nextCharge">): string | null {
+  return r.state === "contact" && r.lastCharge ? r.lastCharge : r.nextCharge;
 }
 
 /** Kalendertage von heute bis zum Datum (lokale Zeitzone), negativ = überfällig */
@@ -247,7 +257,7 @@ export function matchesFilter(r: CircleRow, f: CircleFilter, now: Date): boolean
     case "deliver":
       return isCurrent(r) && !!r.cycle.set?.trim() && r.cycle.hasIt !== "yes";
     case "soon": {
-      const d = daysUntil(r.nextCharge, now);
+      const d = daysUntil(dueDate(r), now);
       return isCurrent(r) && d !== null && d >= 0 && d <= 7;
     }
     case "declined":

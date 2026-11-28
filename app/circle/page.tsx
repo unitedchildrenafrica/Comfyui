@@ -107,7 +107,9 @@ export default function CirclePage() {
   // Sofort umschalten (nicht auf den Server warten), dann speichern
   const patchRow = (key: string, fn: (r: CircleRow) => CircleRow) => setView((v) => (v ? { ...v, rows: v.rows.map((r) => (r.key === key ? fn(r) : r)) } : v));
   const onTri = (row: CircleRow, field: CycleField, value: Tri | undefined) => {
-    patchRow(row.key, (r) => ({ ...r, cycle: { ...r.cycle, [field]: value }, state: field === "contacted" && r.state === "contact" && value === "yes" ? "active" : r.state }));
+    // Angeschrieben an/aus schaltet den Countdown sofort um (Minus-Tage ↔ Tage bis zur nächsten Zahlung)
+    const state = field !== "contacted" ? row.state : row.state === "contact" && value === "yes" ? "active" : row.state === "active" && value !== "yes" ? "contact" : row.state;
+    patchRow(row.key, (r) => ({ ...r, cycle: { ...r.cycle, [field]: value }, state }));
     post({ action: "cycle", key: row.key, cycleId: row.cycleId, field, value: value ?? null });
   };
   const onText = (row: CircleRow, field: "discord" | "bot" | "set", value: string) => {
@@ -230,6 +232,7 @@ export default function CirclePage() {
 
       <p className="px-1 text-xs text-muted">
         {view?.discordConfigured ? `🔗 = Discord-Name automatisch. ${discordInfo} Selbst eingetragene Namen gehen vor; leeren holt den automatischen zurück. ` : view?.configured ? "Discord-Namen automatisch holen: einmal „bash /root/setup-server.sh discord“ auf dem Server. " : ""}
+        Tage: nach dem Zahltag zählt der Countdown ins Minus (rot), bis du „Angeschrieben ✓“ tippst – dann zählt er bis zur nächsten Zahlung.
         Angeschrieben · Antwort · Set · Hat es gelten pro Zahlung – bei der nächsten Abbuchung stehen sie wieder auf „offen“. Den Verlauf siehst du, wenn du einen Namen antippst.
       </p>
 

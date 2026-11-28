@@ -173,8 +173,9 @@ describe("Filter und Kennzahlen", () => {
     expect(matchesFilter(row({ cycle: { set: "Bombchu", updatedAt: 1 } }), "deliver", now)).toBe(true);
     expect(matchesFilter(row({ cycle: { set: "Bombchu", hasIt: "yes", updatedAt: 1 } }), "deliver", now)).toBe(false);
     expect(matchesFilter(row({ cycle: { set: "  ", updatedAt: 1 } }), "deliver", now)).toBe(false);
-    expect(matchesFilter(row({ nextCharge: "2026-12-01" }), "soon", now)).toBe(true);
-    expect(matchesFilter(row({ nextCharge: "2026-12-12" }), "soon", now)).toBe(false);
+    // „Zahlt bald“ = schon angeschrieben und die nächste Zahlung kommt in 0–7 Tagen
+    expect(matchesFilter(row({ state: "active", nextCharge: "2026-12-01" }), "soon", now)).toBe(true);
+    expect(matchesFilter(row({ state: "active", nextCharge: "2026-12-12" }), "soon", now)).toBe(false);
     expect(matchesFilter(row({ state: "former" }), "all", now)).toBe(false);
     expect(matchesFilter(row({ state: "former" }), "former", now)).toBe(true);
     expect(matchesFilter(row({ state: "contact" }), "contact", now)).toBe(true);
@@ -254,5 +255,42 @@ describe("Patreon-Stand neu abfragen", () => {
   it("jede Zeile weiß, ob Discord bei Patreon verbunden ist", () => {
     const rows = buildRows(snap([member({ id: "a", discordId: "111111111111111111" }), member({ id: "b", discordId: null })]), ["ic"], empty());
     expect(Object.fromEntries(rows.map((r) => [r.key, r.discordLinked]))).toEqual({ a: true, b: false });
+  });
+});
+
+describe("Countdown bis zum Abhaken", () => {
+  const now = new Date(2026, 10, 28, 12, 0);
+
+  it("bezahlt, aber noch nicht angeschrieben: zählt ab dem Zahltag ins Minus", async () => {
+    const { dueDate } = await import("@/lib/circle");
+    // Zahlung vor 2 Tagen (26.11.), noch nicht angeschrieben → -2 statt Tage bis 26.12.
+    const [row] = buildRows(snap([member({ lastCharge: "2026-11-26T08:00:00.000+00:00", nextCharge: "2026-12-26T08:00:00.000+00:00" })]), ["ic"], empty());
+    expect(row.state).toBe("contact");
+    expect(daysUntil(dueDate(row), now)).toBe(-2);
+    // am Zahltag selbst: 0
+    const [today] = buildRows(snap([member({ lastCharge: "2026-11-28T08:00:00.000+00:00", nextCharge: "2026-12-28T08:00:00.000+00:00" })]), ["ic"], empty());
+    expect(daysUntil(dueDate(today), now)).toBe(0);
+  });
+
+  it("nach dem Abhaken: Tage bis zur nächsten Zahlung", async () => {
+    const { dueDate } = await import("@/lib/circle");
+    const s = empty();
+    s.cycles.m1 = { "2026-11-26": { contacted: "yes", updatedAt: 1 } };
+    const [row] = buildRows(snap([member({ lastCharge: "2026-11-26T08:00:00.000+00:00", nextCharge: "2026-12-26T08:00:00.000+00:00" })]), ["ic"], s);
+    expect(row.state).toBe("active");
+    expect(daysUntil(dueDate(row), now)).toBe(28);
+  });
+
+  it("„Zahlt bald“ zählt Überfällige nicht mit, Sortierung: am längsten offen zuerst", () => {
+    const rows = buildRows(
+      snap([
+        member({ id: "neu", name: "A", lastCharge: "2026-11-27T08:00:00.000+00:00", nextCharge: "2026-12-27T08:00:00.000+00:00" }),
+        member({ id: "alt", name: "B", lastCharge: "2026-11-20T08:00:00.000+00:00", nextCharge: "2026-12-20T08:00:00.000+00:00" }),
+      ]),
+      ["ic"],
+      empty(),
+    );
+    expect(rows.map((r) => r.key)).toEqual(["alt", "neu"]);
+    expect(rows.some((r) => matchesFilter(r, "soon", now))).toBe(false);
   });
 });

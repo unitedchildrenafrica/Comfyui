@@ -1,7 +1,7 @@
 "use client";
 
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { type CircleRow, type Tri, dayTone, daysUntil, nextTri } from "@/lib/circle";
+import { type CircleRow, type Tri, dayTone, daysUntil, dueDate, nextTri } from "@/lib/circle";
 import { dayLabel, dollars } from "./format";
 
 export type CycleField = "contacted" | "answer" | "hasIt";
@@ -155,7 +155,8 @@ export function CircleTable({ rows, now, narrow, actions }: { rows: CircleRow[];
       case "next":
         return <span className="text-soft">{dayLabel(r.nextCharge)}</span>;
       case "days": {
-        const d = daysUntil(r.nextCharge, now);
+        // zählt nach dem Zahltag ins Minus, bis „Angeschrieben ✓“ – dann bis zur nächsten Zahlung
+        const d = daysUntil(dueDate(r), now);
         const tone = dayTone(d);
         return <span className={`inline-block min-w-10 rounded-lg px-2 py-1 text-center font-bold ${tone ? TONE[tone] : "text-muted"}`}>{d ?? "–"}</span>;
       }
