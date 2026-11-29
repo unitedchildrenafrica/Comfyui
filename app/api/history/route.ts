@@ -18,10 +18,21 @@ interface Row {
 
 const key = (f: { subfolder: string; filename: string }) => `${f.subfolder}/${f.filename}`;
 
+/**
+ * GET /api/history?folder=wai&kind=image|video&limit=300&before=<Cursor>
+ * Neueste zuerst, seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
+ * Bild/Video filtert der Server – sonst fielen ältere Ordner nach ein paar großen Batches aus der Liste.
+ */
 export async function GET(req: NextRequest) {
   try {
-    const max = Math.min(2000, Number(req.nextUrl.searchParams.get("max") ?? 300) || 300);
+    const q = req.nextUrl.searchParams;
+    const limit = Math.min(1000, Math.max(1, Number(q.get("limit") ?? q.get("max") ?? 300) || 300));
+    const folder = (q.get("folder") ?? "").replace(/^\/+|\/+$/g, "");
+    const kind = q.get("kind");
+    const before = q.get("before");
     const server = serverMode();
+    // Live-Verlauf von ComfyUI: im Server-Modus nur für noch nicht kopierte Dateien, im Pod-Modus die Quelle
+    const max = server ? 500 : 5000;
     let rows: Row[] = [];
 
     // Live-Verlauf von ComfyUI. Im Server-Modus darf der Pod fehlen – dann zählt nur der Spiegel.
@@ -60,8 +71,22 @@ export async function GET(req: NextRequest) {
       rows = rows.filter((_, i) => keep[i]);
     }
 
-    rows.sort((a, b) => b.timestamp - a.timestamp);
-    rows = rows.slice(0, max);
+    rows = rows.filter(
+      (r) => (!folder || r.file.subfolder === folder || r.file.subfolder.startsWith(folder + "/")) && (kind !== "image" && kind !== "video" ? true : r.file.kind === kind),
+    );
+    // feste Reihenfolge (Zeit, dann Pfad), damit der Cursor keine Datei doppelt oder gar nicht liefert
+    const cursorOf = (r: Row) => `${r.timestamp}|${key(r.file)}`;
+    const newerFirst = (a: Row, b: Row) => b.timestamp - a.timestamp || key(a.file).localeCompare(key(b.file));
+    rows.sort(newerFirst);
+    if (before) {
+      // Cursor „Zeit|Pfad“ der letzten gelieferten Datei → alles, was danach kommt
+      const cut = before.indexOf("|");
+      const pivotTime = Number(before.slice(0, cut));
+      const pivotKey = before.slice(cut + 1);
+      rows = rows.filter((r) => r.timestamp < pivotTime || (r.timestamp === pivotTime && key(r.file).localeCompare(pivotKey) > 0));
+    }
+    const more = rows.length > limit;
+    rows = rows.slice(0, limit);
     const jobs = await getJobs([...new Set(rows.map((r) => r.promptId))]);
     const items = rows.map((r) => ({
       ...r.file,
@@ -74,7 +99,7 @@ export async function GET(req: NextRequest) {
       seed: jobs[r.promptId]?.seed ?? null,
       hasSettings: !!jobs[r.promptId],
     }));
-    return Response.json({ items, canDelete: canCheck });
+    return Response.json({ items, canDelete: canCheck, next: more && rows.length ? cursorOf(rows[rows.length - 1]) : null });
   } catch (err) {
     return errorResponse(err);
   }

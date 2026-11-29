@@ -40,16 +40,51 @@ export default function GalleryPage() {
   const [manageMsg, setManageMsg] = useState<string | null>(null);
   const zipForm = useRef<HTMLFormElement>(null);
 
+  // Seitenweise vom Server, Ordner und Bild/Video filtert der Server – so sind auch alte Ordner vollständig
+  const [next, setNext] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const query = useCallback(
+    (before?: string | null) =>
+      `/api/history?${new URLSearchParams({ limit: "300", ...(folder ? { folder } : {}), ...(kind === "image" || kind === "video" ? { kind } : {}), ...(before ? { before } : {}) })}`,
+    [folder, kind],
+  );
   const load = useCallback(async () => {
+    if (kind === "fav") return;
     try {
-      const r = await api<{ items: Item[]; canDelete?: boolean }>("/api/history?max=500");
+      const r = await api<{ items: Item[]; canDelete?: boolean; next?: string | null }>(query());
       setItems(r.items);
+      setNext(r.next ?? null);
       setCanDelete(!!r.canDelete);
       setError(null);
     } catch (err) {
       setError(err as ApiError);
     }
-  }, []);
+  }, [kind, query]);
+  const loadMore = useCallback(async () => {
+    if (!next || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ items: Item[]; next?: string | null }>(query(next));
+      setItems((list) => {
+        const have = new Set((list ?? []).map((i) => `${i.subfolder}/${i.filename}`));
+        return [...(list ?? []), ...r.items.filter((i) => !have.has(`${i.subfolder}/${i.filename}`))];
+      });
+      setNext(r.next ?? null);
+    } catch (err) {
+      setError(err as ApiError);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [next, loadingMore, query]);
+  // Automatisch nachladen, wenn das Ende der Liste ins Bild kommt
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !next) return;
+    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && loadMore(), { rootMargin: "600px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [next, loadMore]);
   const loadFavs = useCallback(() => {
     api<{ items: Item[] }>("/api/favorites")
       .then((r) => setFavs(r.items))
@@ -309,6 +344,13 @@ export default function GalleryPage() {
           </div>
         ))}
       </div>
+      {kind !== "fav" && next && (
+        <div ref={sentinel} className="py-2">
+          <button type="button" className="btn btn-ghost w-full" disabled={loadingMore} onClick={loadMore}>
+            {loadingMore ? "Lade …" : "Mehr laden"}
+          </button>
+        </div>
+      )}
 
       {manage && (
         <div className="sticky-action">
