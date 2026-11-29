@@ -259,6 +259,18 @@ export function RefTabsBar({
           </button>
         </div>
       )}
+      {/* Originaldateien herunterladen – auch Refs, die du nur noch hier in den Tabs hast */}
+      <div className="flex flex-wrap gap-2">
+        {(activeRefs?.length ?? 0) > 0 && (
+          <a className="btn btn-ghost min-h-10 flex-1 px-3 text-sm" href={`/api/refs/zip?tab=${active}`} download>
+            ⬇ {active === EXTRA_TAB ? "Tab Extra" : refTabShort(active)} laden
+          </a>
+        )}
+        <a className="btn btn-ghost min-h-10 flex-1 px-3 text-sm" href="/api/refs/zip" download title="Jeder Tab, Tab Extra, Tab-Gruppen und alle übrigen hochgeladenen Refs – Originalgröße">
+          📦 Alle Refs laden
+        </a>
+        <p className="w-full text-xs text-muted">Als ZIP in Originalgröße – „Alle“ enthält jeden Tab, Tab Extra, deine Gruppen und alle übrigen hochgeladenen Refs.</p>
+      </div>
       <p className="text-xs text-muted">
         {active === EXTRA_TAB
           ? "Tab Extra enthält die Referenzen aus „Einstellungen übernehmen“ und wird beim nächsten Übernehmen ersetzt. Zum Behalten in einen normalen Tab kopieren."
