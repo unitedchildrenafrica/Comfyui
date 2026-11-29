@@ -294,3 +294,50 @@ describe("Countdown bis zum Abhaken", () => {
     expect(rows.some((r) => matchesFilter(r, "soon", now))).toBe(false);
   });
 });
+
+describe("Start grün: bisherige Mitglieder zählen erst ab der nächsten Zahlung", () => {
+  const now = new Date(2026, 10, 29, 12, 0);
+
+  it("Startwert: wer beim Einführen schon gezahlt hatte, zählt grün bis zur nächsten Zahlung", async () => {
+    const { settleBaseline, dueDate } = await import("@/lib/circle");
+    const m = member({ lastCharge: "2026-11-20T08:00:00.000+00:00", nextCharge: "2026-12-20T08:00:00.000+00:00" });
+    const before = buildRows(snap([m]), ["ic"], empty(), {}, now.getTime());
+    expect(before[0].state).toBe("contact");
+    const settled = settleBaseline(empty(), snap([m]), ["ic"]);
+    expect(settled.baselineDone).toBe(true);
+    const [row] = buildRows(snap([m]), ["ic"], settled, {}, now.getTime());
+    expect(row.state).toBe("active");
+    expect(row.cycle.contacted).toBeUndefined(); // nichts erfunden: „Angeschrieben“ bleibt offen
+    expect(daysUntil(dueDate(row), now)).toBe(21);
+    // nur einmal: zweiter Aufruf ändert nichts
+    expect(settleBaseline(settled, snap([m]), ["ic"])).toBe(settled);
+  });
+
+  it("nächste Zahlung kommt, nicht abgehakt → ab 0 ins Minus", async () => {
+    const { settleBaseline, dueDate } = await import("@/lib/circle");
+    const settled = settleBaseline(empty(), snap([member({ lastCharge: "2026-10-20T08:00:00.000+00:00" })]), ["ic"]);
+    const [row] = buildRows(snap([member({ lastCharge: "2026-11-20T08:00:00.000+00:00", nextCharge: "2026-12-20T08:00:00.000+00:00" })]), ["ic"], settled, {}, now.getTime());
+    expect(row.state).toBe("contact");
+    expect(daysUntil(dueDate(row), now)).toBe(-9);
+  });
+});
+
+describe("Lange nicht gezahlt = ehemalig", () => {
+  const now = Date.UTC(2026, 10, 29, 12);
+  it("monatlich: letzte Zahlung über 2 Monate her → ehemalig, auch wenn Patreon noch aktiv/abgelehnt sagt", () => {
+    const rows = buildRows(
+      snap([
+        member({ id: "alt", status: "active_patron", lastCharge: "2026-08-01T08:00:00.000+00:00" }),
+        member({ id: "abgelehnt_alt", status: "declined_patron", lastChargeStatus: "Declined", lastCharge: "2026-07-15T08:00:00.000+00:00" }),
+        member({ id: "abgelehnt_neu", status: "declined_patron", lastChargeStatus: "Declined", lastCharge: "2026-11-25T08:00:00.000+00:00" }),
+        member({ id: "ok", lastCharge: "2026-10-30T08:00:00.000+00:00" }),
+        member({ id: "jahr", cadence: 12, cents: 52800, lastCharge: "2026-02-01T08:00:00.000+00:00" }),
+      ]),
+      ["ic"],
+      empty(),
+      {},
+      now,
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.key, r.state === "former"]))).toEqual({ alt: true, abgelehnt_alt: true, abgelehnt_neu: false, ok: false, jahr: false });
+  });
+});

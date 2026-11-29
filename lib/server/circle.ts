@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { type CircleRow, type CircleStore, type ManualMember, type Tri, buildRows, carriesStart, migrateAcks } from "../circle";
+import { type CircleRow, type CircleStore, type ManualMember, type Tri, buildRows, carriesStart, migrateAcks, settleBaseline } from "../circle";
 import type { PatreonTier } from "../patreon";
 import { config } from "./config";
 import { discordConfigured, discordError, discordNameMap } from "./discord";
@@ -41,7 +41,12 @@ export async function getStore(): Promise<CircleStore> {
   } catch {
     throw new Error("inner-circle.json ist beschädigt – bitte nicht weiter ändern und die Datei prüfen (es wurde nichts überschrieben)");
   }
-  return { people: s.people ?? {}, cycles: s.cycles ?? {}, ...(s.acksMigrated ? { acksMigrated: true } : {}) };
+  return {
+    people: s.people ?? {},
+    cycles: s.cycles ?? {},
+    ...(s.acksMigrated ? { acksMigrated: true } : {}),
+    ...(s.baselineDone ? { baselineDone: true } : {}),
+  };
 }
 
 let queue: Promise<unknown> = Promise.resolve();
@@ -70,6 +75,8 @@ export async function circleView(): Promise<CircleView> {
     store = await updateStore((s) => Object.assign(s, migrateAcks(s, acks)));
   }
   const tracked = await getTrackedTiers(snap);
+  // einmalig: bisherige Mitglieder starten grün (erst ab der nächsten Zahlung ins Minus)
+  if (!store.baselineDone && snap) store = await updateStore((s) => Object.assign(s, settleBaseline(s, snap, tracked)));
   return {
     configured: patreonConfigured(),
     syncedAt: snap?.syncedAt ?? null,

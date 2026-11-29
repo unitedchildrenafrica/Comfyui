@@ -18,6 +18,11 @@ export interface CycleData {
   set?: string;
   /** wann „Antwort ✓ Ja“ getippt wurde (ms) */
   answerAt?: number;
+  /**
+   * Startwert: Diese Zahlung lag schon vor dem Inner-Circle-Tab – gilt als erledigt, der Countdown
+   * läuft grün bis zur nächsten Zahlung („Angeschrieben“ bleibt trotzdem offen, nichts wird erfunden).
+   */
+  settled?: boolean;
   updatedAt: number;
 }
 
@@ -47,6 +52,8 @@ export interface CircleStore {
   /** Schlüssel → Zyklus-ID → Werte */
   cycles: Record<string, Record<string, CycleData>>;
   acksMigrated?: boolean;
+  /** Startwert für bisherige Mitglieder einmal gesetzt (siehe settleBaseline) */
+  baselineDone?: boolean;
 }
 
 /**
@@ -128,7 +135,15 @@ function history(store: CircleStore, key: string, cycleId: string): CircleRow["h
 
 function paidState(cycle: CycleData, paid: boolean): RowState {
   if (!paid) return "waiting";
-  return cycle.contacted === "yes" ? "active" : "contact";
+  return cycle.contacted === "yes" || cycle.settled ? "active" : "contact";
+}
+
+const DAY_MS = 86_400_000;
+/** Seit über zwei Zahlungsperioden keine Zahlung (monatlich ~2 Monate, jährlich ~13 Monate) → kein Mitglied mehr */
+function isStale(lastCharge: string | null, cadence: number | null, now: number): boolean {
+  if (!lastCharge) return false;
+  const t = Date.parse(lastCharge);
+  return Number.isFinite(t) && now - t > ((cadence ?? 1) + 1) * 31 * DAY_MS;
 }
 
 export function buildRows(
@@ -137,6 +152,7 @@ export function buildRows(
   store: CircleStore,
   /** Discord-ID → Benutzername (automatisch geholt) */
   discordNames: Record<string, string> = {},
+  now: number = Date.now(),
 ): CircleRow[] {
   const rows: CircleRow[] = [];
   const trackedSet = tracked ? new Set(tracked) : null;
@@ -149,7 +165,11 @@ export function buildRows(
     const cycle = currentCycle(store, m.id, cycleId);
     const declined = m.status === "declined_patron" || (m.lastChargeStatus ?? "").toLowerCase() === "declined";
     const state: RowState =
-      m.status === "former_patron" || !m.status ? "former" : declined ? "declined" : paidState(cycle, !!m.lastCharge && isPaid(m.lastChargeStatus));
+      m.status === "former_patron" || !m.status || isStale(m.lastCharge, m.cadence, now)
+        ? "former"
+        : declined
+          ? "declined"
+          : paidState(cycle, !!m.lastCharge && isPaid(m.lastChargeStatus));
     const yearly = m.cadence === 12;
     rows.push({
       key: m.id,
@@ -303,4 +323,29 @@ export function stableOrder(prev: string[], keys: string[]): string[] {
   const kept = prev.filter((k) => now.has(k));
   const known = new Set(kept);
   return [...kept, ...keys.filter((k) => !known.has(k))];
+}
+
+/**
+ * Startwert, einmalig: Wer beim Einführen schon für die aktuelle Zahlung bezahlt hat, gilt dafür als
+ * erledigt – der Countdown startet grün bis zur nächsten Zahlung, statt dass alle sofort im Minus stehen.
+ * Ab der nächsten Zahlung gilt: nicht abgehakt → 0, -1, -2 … Neue Mitglieder danach zählen ganz normal.
+ */
+export function settleBaseline(store: CircleStore, snap: { members: PatreonMember[] } | null, tracked: string[] | null): CircleStore {
+  if (store.baselineDone) return store;
+  const out: CircleStore = structuredClone(store);
+  const t = tracked ? new Set(tracked) : null;
+  for (const m of snap?.members ?? []) {
+    if (t && !m.tierIds.some((x) => t.has(x))) continue;
+    if (!m.lastCharge || !isPaid(m.lastChargeStatus)) continue;
+    const own = (out.cycles[m.id] ??= {});
+    const id = cycleIdFor(m.lastCharge, m.lastChargeStatus, Object.keys(own));
+    if (carriesStart(own, id)) {
+      own[id] = own.start;
+      delete own.start;
+    }
+    const c = (own[id] ??= { updatedAt: Date.now() });
+    if (c.contacted !== "yes") c.settled = true;
+  }
+  out.baselineDone = true;
+  return out;
 }

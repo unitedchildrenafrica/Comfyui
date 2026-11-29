@@ -44,7 +44,10 @@ describe("Inner-Circle-Speicher", () => {
     const v = await c.circleView();
     expect(v.rows.map((r) => r.name).sort()).toEqual(["Beanman", "Mark D"]);
     expect(v.rows.find((r) => r.key === "m2")!.cycle.contacted).toBe("yes");
-    expect(v.rows.find((r) => r.key === "m1")!.state).toBe("contact");
+    // beim ersten Öffnen: bisherige Mitglieder starten grün (Startwert), „Angeschrieben“ bleibt offen
+    expect(v.rows.find((r) => r.key === "m1")).toMatchObject({ state: "active", cycle: { settled: true } });
+    expect(v.rows.find((r) => r.key === "m1")!.cycle.contacted).toBeUndefined();
+    expect(store().baselineDone).toBe(true);
     const again = await c.circleView();
     expect(again.rows.find((r) => r.key === "m2")!.cycle.contacted).toBe("yes");
     expect(store().acksMigrated).toBe(true);
