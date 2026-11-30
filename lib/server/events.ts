@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
+import { persistentClientId } from "./clientId";
 import { comfyJson } from "./comfy";
 import { config } from "./config";
 import { mirrorSoon, startMirrorLoop } from "./mirror";
@@ -98,7 +98,8 @@ function shared(): Shared {
     const emitter = new EventEmitter();
     emitter.setMaxListeners(100);
     g.__podHubs = {
-      clientId: randomUUID(),
+      // fest über Neustarts – sonst kein Fortschritt für Jobs, die vor dem Neustart abgeschickt wurden
+      clientId: persistentClientId(),
       emitter,
       hubs: new Map(),
       promptNodes: new Map(),
