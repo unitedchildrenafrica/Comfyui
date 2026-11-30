@@ -102,3 +102,29 @@ describe("Logo kaputt oder weg", () => {
     delete process.env.SERVER_MODE;
   });
 });
+
+describe("Dateigröße", () => {
+  it("Bild mit Wasserzeichen ist nicht größer als das Original (PNG bleibt verlustfrei)", async () => {
+    const w = await import("@/lib/server/watermark");
+    // KI-artiges Bild: weiche Verläufe + leichtes Rauschen, gespeichert wie ComfyUI (Pillow, gefiltert)
+    const W = 768, H = 1152;
+    const raw = Buffer.alloc(W * H * 3);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const i = (y * W + x) * 3;
+        const n = (rnd() - 0.5) * 12;
+        raw[i] = Math.max(0, Math.min(255, 120 + 80 * (x / W) + n));
+        raw[i + 1] = Math.max(0, Math.min(255, 90 + 100 * (y / H) + n));
+        raw[i + 2] = Math.max(0, Math.min(255, 160 - 60 * (x / W) + n));
+      }
+    const src = path.join(out, "ki.png");
+    await sharp(raw, { raw: { width: W, height: H, channels: 3 } }).png({ compressionLevel: 4, adaptiveFiltering: true }).toFile(src);
+    const name = await w.saveWatermarkFile("logo.png", await logo());
+    await w.saveWatermark({ file: name, size: "proportional", percent: 10, anchor: "bottom-right", opacity: 75, ignoreAlpha: false, enabled: true });
+    const r = await w.applyWatermark(src);
+    const { statSync } = await import("node:fs");
+    expect(r.data.length).toBeLessThanOrEqual(statSync(src).size * 1.05);
+  });
+});

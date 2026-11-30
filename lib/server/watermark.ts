@@ -94,8 +94,11 @@ export async function applyWatermark(abs: string | Buffer): Promise<{ data: Buff
   for (let i = 3; i < px.length; i += 4) px[i] = Math.round((s.ignoreAlpha ? 255 : px[i]) * k);
   const logo = await sharp(px, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();
 
-  const composed = base.composite([place.tile ? { input: logo, tile: true, gravity: "northwest" } : { input: logo, left: place.left, top: place.top }]);
+  let composed = base.composite([place.tile ? { input: logo, tile: true, gravity: "northwest" } : { input: logo, left: place.left, top: place.top }]);
+  // Original ohne Transparenz → auch das Ergebnis ohne (sonst ~8 % größer, ohne sichtbaren Unterschied)
+  if (!meta.hasAlpha) composed = composed.removeAlpha();
   if (meta.format === "jpeg") return { data: await composed.jpeg({ quality: 100, chromaSubsampling: "4:4:4" }).toBuffer(), ext: "jpg" };
   if (meta.format === "webp") return { data: await composed.webp({ lossless: true }).toBuffer(), ext: "webp" };
-  return { data: await composed.png({ compressionLevel: 6 }).toBuffer(), ext: "png" };
+  // adaptive Filter wie ComfyUI/Pillow – ohne sie wird die (gleich gute, verlustfreie) Datei bis zu doppelt so groß
+  return { data: await composed.png({ compressionLevel: 6, adaptiveFiltering: true }).toBuffer(), ext: "png" };
 }
