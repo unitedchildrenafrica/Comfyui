@@ -64,7 +64,7 @@ export async function saveWatermarkFile(originalName: string, data: Buffer): Pro
 }
 
 /** Bild mit Wasserzeichen in voller Größe. Format bleibt (PNG verlustfrei, JPG q100 4:4:4, WebP lossless). */
-export async function applyWatermark(abs: string): Promise<{ data: Buffer; ext: string }> {
+export async function applyWatermark(abs: string | Buffer): Promise<{ data: Buffer; ext: string }> {
   const s = await getWatermark();
   const wmAbs = watermarkFilePath(s.file);
   if (!s.enabled || !wmAbs || !(await fs.stat(wmAbs).then((st) => st.isFile(), () => false))) throw new WatermarkError("Kein Wasserzeichen eingerichtet (Einstellungen → Wasserzeichen)");

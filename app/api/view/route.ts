@@ -8,6 +8,7 @@ import { refCopyPath } from "@/lib/server/refs";
 import { favStorePath } from "@/lib/server/favStore";
 import { resolveOutputFile } from "@/lib/server/zip";
 import { mirroredOwner } from "@/lib/server/mirror";
+import { WatermarkError, applyWatermark } from "@/lib/server/watermark";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,26 @@ export async function GET(req: NextRequest) {
       subfolder: p.get("subfolder") ?? "",
       type: p.get("type") === "input" || p.get("type") === "temp" ? p.get("type")! : "output",
     });
+    // Download mit Wasserzeichen (Galerie-Schalter): Ausgabe-Bild in voller Größe, Format bleibt
+    if (p.get("download") && p.get("wm") === "1" && qs.get("type") === "output") {
+      const abs = resolveOutputFile(qs.get("subfolder")!, qs.get("filename")!);
+      if (abs && /\.(png|jpe?g|webp)$/i.test(abs) && (await fs.stat(abs).then((s) => s.isFile(), () => false))) {
+        try {
+          const { data } = await applyWatermark(abs);
+          return new Response(new Uint8Array(data), {
+            headers: {
+              "content-type": abs.toLowerCase().endsWith(".png") ? "image/png" : abs.toLowerCase().endsWith(".webp") ? "image/webp" : "image/jpeg",
+              "content-length": String(data.length),
+              "content-disposition": `attachment; filename="${qs.get("filename")!.replace(/"/g, "")}"`,
+              "cache-control": "no-store",
+            },
+          });
+        } catch (err) {
+          if (!(err instanceof WatermarkError)) throw err;
+          // nicht eingerichtet → Original (unten), Hinweis im Header
+        }
+      }
+    }
     // preview=webp;75 → ComfyUI liefert ein komprimiertes Vorschaubild (Galerie-Kacheln)
     const preview = p.get("preview");
     if (preview && /^(webp|jpeg);\d{1,3}$/.test(preview)) qs.set("preview", preview);
