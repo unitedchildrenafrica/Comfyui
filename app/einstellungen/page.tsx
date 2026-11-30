@@ -6,6 +6,7 @@ import { ComfyDown, ErrorBox, Field } from "@/components/ui";
 import { api, ApiError } from "@/lib/client";
 import type { ImageGenerator } from "@/lib/types";
 import { PodCards, type PodsResponse } from "./PodCards";
+import { WatermarkSettingsCard } from "./Watermark";
 
 interface Status {
   comfyVersion: string;
@@ -132,6 +133,8 @@ export default function SettingsPage() {
           </button>
         </section>
       )}
+
+      <WatermarkSettingsCard />
 
       <section className="card space-y-2 p-4">
         <h2 className="font-semibold">Presets</h2>

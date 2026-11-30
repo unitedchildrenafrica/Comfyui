@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ComfyDown, ErrorBox, Segmented, Select } from "@/components/ui";
-import { api, ApiError, viewUrl } from "@/lib/client";
+import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import { formatDuration } from "@/lib/format";
 
 interface Item {
@@ -39,6 +39,19 @@ export default function GalleryPage() {
   const [busy, setBusy] = useState(false);
   const [manageMsg, setManageMsg] = useState<string | null>(null);
   const zipForm = useRef<HTMLFormElement>(null);
+  // Wasserzeichen beim Herunterladen (nur wenn in den Einstellungen eingerichtet), im Browser gemerkt
+  const [wmReady, setWmReady] = useState(false);
+  const [wmOn, setWmOn] = useState(false);
+  useEffect(() => {
+    setWmOn(loadLocal<boolean>("pf.gallery.wm", false));
+    api<{ ready: boolean }>("/api/watermark").then((r) => setWmReady(r.ready), () => {});
+  }, []);
+  const wm = wmReady && wmOn;
+  const toggleWm = (v: boolean) => {
+    setWmOn(v);
+    saveLocal("pf.gallery.wm", v);
+  };
+  const dl = (f: Item) => viewUrl(f, { download: "1", ...(wm ? { wm: "1" } : {}) });
 
   // Seitenweise vom Server, Ordner und Bild/Video filtert der Server – so sind auch alte Ordner vollständig
   const [next, setNext] = useState<string | null>(null);
@@ -167,7 +180,7 @@ export default function GalleryPage() {
     if (!selectedItems.length) return;
     if (selectedItems.length === 1) {
       const a = document.createElement("a");
-      a.href = viewUrl(selectedItems[0], { download: "1" });
+      a.href = dl(selectedItems[0]);
       a.download = selectedItems[0].filename;
       a.click();
       return;
@@ -259,6 +272,7 @@ export default function GalleryPage() {
       </div>
       <form ref={zipForm} method="post" action="/api/zip" className="hidden">
         <input type="hidden" name="files" />
+        <input type="hidden" name="wm" value={wm ? "1" : ""} />
       </form>
       {error && (error.comfyDown ? <ComfyDown onRetry={load} /> : <ErrorBox>{error.message}</ErrorBox>)}
       <Segmented
@@ -297,9 +311,16 @@ export default function GalleryPage() {
           {favs.length ? "Mit ◀ ▶ die Reihenfolge ändern. Im Vollbild mit ⭐ hinzufügen oder entfernen." : "Noch keine Favoriten – im Vollbild auf ☆ tippen."}
         </p>
       )}
+      {wmReady && (
+        <label className="card flex min-h-11 items-center gap-3 px-3 text-sm">
+          <input type="checkbox" className="h-5 w-5" checked={wmOn} onChange={(e) => toggleWm(e.target.checked)} />
+          <span className="flex-1">💧 mit Wasserzeichen herunterladen</span>
+          <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
+        </label>
+      )}
       {kind !== "fav" && zipInfo && zipInfo.files > 0 && (
-        <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}`} download>
-          📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
+        <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}${wm ? "&wm=1" : ""}`} download>
+          📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP{wm ? " 💧" : ""} ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
         </a>
       )}
       {items && kind !== "fav" && !shown.length && <p className="px-1 text-sm text-muted">Noch keine Outputs.</p>}
@@ -464,7 +485,7 @@ export default function GalleryPage() {
                 🗑
               </button>
             )}
-            <a className="btn btn-ghost" href={viewUrl(current, { download: "1" })}>
+            <a className="btn btn-ghost" href={dl(current)}>
               Download
             </a>
             <button

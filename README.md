@@ -143,6 +143,10 @@ Tab **👑 Circle** (ganz links): eine Zeile pro Inner-Circle-Mitglied wie in de
 
 **Discord-Namen automatisch (🔗):** Hat ein Mitglied Discord in seinem Patreon-Konto verbunden, liefert Patreon die Discord-ID; ein Discord-Bot holt dazu den Benutzernamen (`GET /users/{id}`, höchstens alle 24 h, Zwischenspeicher `DATA_DIR/discord-names.json`). Einmal einrichten: `bash /root/setup-server.sh discord` und den Token eines Bots eingeben (eigener kleiner Bot reicht – keine Rechte, muss auf keinem Server sein; Token liegt nur in `/etc/pod-frontend.env`). Selbst eingetragene Namen gehen vor, leeren holt den automatischen zurück. Lokal testen: `node dev/mock-discord.mjs` + `DISCORD_API_BASE=http://127.0.0.1:18881 DISCORD_BOT_TOKEN=mock-bot`. Ist zu wenig Platz für alle Spalten (Handy, Rechner mit offener Notizen-Leiste), kommen die Spalten zum Antippen direkt nach dem Namen.
 
+### Wasserzeichen beim Herunterladen
+
+**Einstellungen → 💧 Wasserzeichen:** Logo hochladen (PNG mit Transparenz, JPG, WebP) und wie im Desktop-Programm einstellen: Größe *Proportional* (x % relativ zu Längster/Kürzester Seite, Breite, Höhe), *Anpassen*, *Strecken*, *Gekachelt*; Ankerpunkt (9 Positionen) mit Versatz X/Y in px; Deckkraft; „Alphakanal nicht benutzen“. Vorschau mit dem neuesten Galerie-Bild. In der **Galerie** „💧 mit Wasserzeichen herunterladen“ einschalten – gilt für Ordner-ZIP, Auswahl-ZIP, Einzel- und Vollbild-Download. Gerechnet wird beim Download in voller Auflösung (PNG bleibt PNG, verlustfrei); die Originale bleiben unverändert. Gespeichert in `DATA_DIR/watermark.json` und `DATA_DIR/watermark/`.
+
 ### Fotos: eigene Bilder und Videos
 
 Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; Bilder und Videos vom Handy hochladen (mehrere auf einmal), ansehen (Vollbild, wischen), herunterladen, einzeln oder per Auswahl löschen, ganzen Ordner als ZIP. Dateien liegen in `DATA_DIR/fotos/<Ordner>/` – im Server-Modus also auf dem Server und unabhängig von Pods. Hochgeladen wird in Stücken zu 32 MB (Cloudflare lässt pro Anfrage nur ~100 MB durch), bricht das Netz ab, wird das Stück wiederholt. Halbe Uploads räumt die App nach einem Tag weg.
