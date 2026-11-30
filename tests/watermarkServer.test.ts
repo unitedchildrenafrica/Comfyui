@@ -1,0 +1,83 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const root = mkdtempSync(path.join(tmpdir(), "wm-"));
+const out = path.join(root, "out");
+const imgPath = path.join(out, "bild.png");
+const jpgPath = path.join(out, "bild.jpg");
+
+async function pixel(buf: Buffer, x: number, y: number) {
+  const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const i = (y * info.width + x) * 4;
+  return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+}
+
+beforeAll(async () => {
+  Object.assign(process.env, { DATA_DIR: root, OUTPUT_DIR: out });
+  mkdirSync(out, { recursive: true });
+  await sharp({ create: { width: 400, height: 300, channels: 3, background: { r: 200, g: 20, b: 20 } } }).png().toFile(imgPath);
+  await sharp({ create: { width: 400, height: 300, channels: 3, background: { r: 200, g: 20, b: 20 } } }).jpeg({ quality: 95 }).toFile(jpgPath);
+});
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+const logo = (alpha = 1) => sharp({ create: { width: 40, height: 20, channels: 4, background: { r: 255, g: 255, b: 255, alpha } } }).png().toBuffer();
+
+describe("Wasserzeichen aufbringen", () => {
+  it("ohne Logo: klare Meldung", async () => {
+    const w = await import("@/lib/server/watermark");
+    expect(await w.watermarkReady()).toBe(false);
+    await expect(w.applyWatermark(imgPath)).rejects.toBeInstanceOf(w.WatermarkError);
+  });
+
+  it("legt das Logo an die richtige Stelle, Rest bleibt exakt gleich, PNG in voller Größe", async () => {
+    const w = await import("@/lib/server/watermark");
+    const name = await w.saveWatermarkFile("mein logo.png", await logo());
+    // 10 % der längsten Seite (400) = 40 px → Logo 40×20, unten rechts, Versatz 5/5
+    await w.saveWatermark({ file: name, size: "proportional", percent: 10, relativeTo: "longest", anchor: "bottom-right", offsetX: 5, offsetY: 5, opacity: 100 });
+    expect(await w.watermarkReady()).toBe(true);
+    const r = await w.applyWatermark(imgPath);
+    expect(r.ext).toBe("png");
+    const meta = await sharp(r.data).metadata();
+    expect([meta.format, meta.width, meta.height]).toEqual(["png", 400, 300]);
+    expect(await pixel(r.data, 400 - 5 - 10, 300 - 5 - 5)).toEqual([255, 255, 255, 255]); // im Logo
+    expect(await pixel(r.data, 10, 10)).toEqual([200, 20, 20, 255]); // unverändert
+    expect(await pixel(r.data, 400 - 5 - 41, 300 - 5 - 5)).toEqual([200, 20, 20, 255]); // knapp daneben
+  });
+
+  it("Deckkraft 50 mischt, „Alphakanal nicht benutzen“ macht halbtransparente Logos deckend", async () => {
+    const w = await import("@/lib/server/watermark");
+    const half = await w.saveWatermarkFile("halb.png", await logo(0.5));
+    await w.saveWatermark({ file: half, percent: 10, anchor: "bottom-right", opacity: 100, ignoreAlpha: false });
+    const soft = await pixel((await w.applyWatermark(imgPath)).data, 400 - 15, 300 - 10);
+    expect(soft[0]).toBeGreaterThan(215);
+    expect(soft[0]).toBeLessThan(240);
+    await w.saveWatermark({ file: half, percent: 10, anchor: "bottom-right", opacity: 100, ignoreAlpha: true });
+    expect(await pixel((await w.applyWatermark(imgPath)).data, 400 - 15, 300 - 10)).toEqual([255, 255, 255, 255]);
+    await w.saveWatermark({ file: half, percent: 10, anchor: "bottom-right", opacity: 50, ignoreAlpha: true });
+    const mixed = await pixel((await w.applyWatermark(imgPath)).data, 400 - 15, 300 - 10);
+    expect(mixed[1]).toBeGreaterThan(120);
+    expect(mixed[1]).toBeLessThan(150);
+  });
+
+  it("JPG bleibt JPG, Gekachelt deckt das ganze Bild", async () => {
+    const w = await import("@/lib/server/watermark");
+    const name = await w.saveWatermarkFile("logo.png", await logo());
+    await w.saveWatermark({ file: name, size: "tile", percent: 10, opacity: 100 });
+    const r = await w.applyWatermark(jpgPath);
+    expect(r.ext).toBe("jpg");
+    expect((await sharp(r.data).metadata()).format).toBe("jpeg");
+    const t = await w.applyWatermark(imgPath);
+    expect(await pixel(t.data, 5, 5)).toEqual([255, 255, 255, 255]);
+    expect(await pixel(t.data, 395, 295)).toEqual([255, 255, 255, 255]);
+  });
+
+  it("Upload: nur Bilder, keine Pfad-Tricks", async () => {
+    const w = await import("@/lib/server/watermark");
+    await expect(w.saveWatermarkFile("../x.png", await logo())).resolves.toMatch(/^[A-Za-z0-9_-]+\.png$/);
+    await expect(w.saveWatermarkFile("x.exe", Buffer.from("MZ"))).rejects.toBeInstanceOf(w.WatermarkError);
+    await expect(w.saveWatermarkFile("kaputt.png", Buffer.from("kein bild"))).rejects.toBeInstanceOf(w.WatermarkError);
+  });
+});
