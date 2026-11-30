@@ -37,7 +37,16 @@ export async function GET(req: NextRequest) {
           });
         } catch (err) {
           if (!(err instanceof WatermarkError)) throw err;
-          // nicht eingerichtet → Original (unten), Hinweis im Header
+          // Logo fehlt oder kaputt → Original, aber erkennbar: Dateiname „…_OHNE-Wasserzeichen“ und Header
+          const name = qs.get("filename")!.replace(/"/g, "");
+          const dot = name.lastIndexOf(".");
+          const marked = dot > 0 ? `${name.slice(0, dot)}_OHNE-Wasserzeichen${name.slice(dot)}` : `${name}_OHNE-Wasserzeichen`;
+          return await serveFile(abs, req, {
+            "content-disposition": `attachment; filename="${marked}"`,
+            "x-watermark": "none",
+            "x-watermark-error": encodeURIComponent(err.message),
+            "cache-control": "no-store",
+          });
         }
       }
     }

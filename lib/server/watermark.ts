@@ -72,12 +72,24 @@ export async function applyWatermark(abs: string | Buffer): Promise<{ data: Buff
   const base = sharp(abs, { limitInputPixels: 20_000 * 20_000 });
   const meta = await base.metadata();
   if (!meta.width || !meta.height) throw new WatermarkError("Bild nicht lesbar");
-  const wmMeta = await sharp(wmAbs).metadata();
-  if (!wmMeta.width || !wmMeta.height) throw new WatermarkError("Wasserzeichen-Datei nicht lesbar");
+  const unreadable = () => new WatermarkError("Wasserzeichen-Datei nicht lesbar – in den Einstellungen neu hochladen");
+  const wmMeta = await sharp(wmAbs)
+    .metadata()
+    .catch(() => {
+      throw unreadable();
+    });
+  if (!wmMeta.width || !wmMeta.height) throw unreadable();
 
   const place = placeWatermark({ w: meta.width, h: meta.height }, { w: wmMeta.width, h: wmMeta.height }, s);
   // Logo auf Größe bringen, dann Deckkraft (und ggf. „Alphakanal nicht benutzen“) in den Alphakanal rechnen
-  const { data: px, info } = await sharp(wmAbs).resize(place.width, place.height, { fit: "fill" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { data: px, info } = await sharp(wmAbs)
+    .resize(place.width, place.height, { fit: "fill" })
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+    .catch(() => {
+      throw unreadable();
+    });
   const k = s.opacity / 100;
   for (let i = 3; i < px.length; i += 4) px[i] = Math.round((s.ignoreAlpha ? 255 : px[i]) * k);
   const logo = await sharp(px, { raw: { width: info.width, height: info.height, channels: 4 } }).png().toBuffer();

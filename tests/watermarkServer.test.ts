@@ -81,3 +81,24 @@ describe("Wasserzeichen aufbringen", () => {
     await expect(w.saveWatermarkFile("kaputt.png", Buffer.from("kein bild"))).rejects.toBeInstanceOf(w.WatermarkError);
   });
 });
+
+describe("Logo kaputt oder weg", () => {
+  it("kaputte Logo-Datei → klare Wasserzeichen-Meldung statt Absturz", async () => {
+    const w = await import("@/lib/server/watermark");
+    const name = await w.saveWatermarkFile("logo.png", await logo());
+    await w.saveWatermark({ file: name, size: "proportional", percent: 10, opacity: 100 });
+    writeFileSync(w.watermarkFilePath(name)!, "kaputt");
+    await expect(w.applyWatermark(imgPath)).rejects.toBeInstanceOf(w.WatermarkError);
+  });
+
+  it("Einzel-Download: Original mit Hinweis im Namen und Header statt Fehler 500", async () => {
+    process.env.SERVER_MODE = "1";
+    const { NextRequest } = await import("next/server");
+    const { GET } = await import("@/app/api/view/route");
+    const res = await GET(new NextRequest("http://x/api/view?filename=bild.png&subfolder=&type=output&download=1&wm=1"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-watermark")).toBe("none");
+    expect(res.headers.get("content-disposition")).toContain("bild_OHNE-Wasserzeichen.png");
+    delete process.env.SERVER_MODE;
+  });
+});

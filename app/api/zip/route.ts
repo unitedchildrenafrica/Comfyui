@@ -5,7 +5,8 @@ import type { NextRequest } from "next/server";
 import { config } from "@/lib/server/config";
 import { badRequest } from "@/lib/server/http";
 import { type OutputFile, listFolders, listMedia, resolveOutputFile, resolveOutputFolder } from "@/lib/server/zip";
-import { WatermarkError, applyWatermark, watermarkReady } from "@/lib/server/watermark";
+import { watermarkReady } from "@/lib/server/watermark";
+import { streamWatermarkZip } from "@/lib/server/watermarkZip";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 3600;
@@ -69,48 +70,21 @@ export async function POST(req: NextRequest) {
   return zipResponse(req, files, `auswahl_${files.length}_${new Date().toISOString().slice(0, 10)}${wm ? "_wz" : ""}.zip`, wm);
 }
 
-const IMAGE = /\.(png|jpe?g|webp)$/i;
-
 function zipResponse(req: NextRequest, files: OutputFile[], name: string, wm = false) {
-  // store = ohne Kompression: PNG/MP4 sind schon komprimiert, so geht es schnell
-  const zip = archiver("zip", { store: true, forceZip64: files.reduce((s, f) => s + f.size, 0) > 3.9e9 });
-  const out = new PassThrough();
-  zip.on("error", (err) => out.destroy(err));
-  zip.pipe(out);
-  let aborted = false;
-  req.signal.addEventListener("abort", () => {
-    aborted = true;
-    zip.abort();
-  });
-  if (!wm) {
+  let out: PassThrough;
+  if (wm) {
+    // Wasserzeichen: Bild für Bild, gebremst vom Download (siehe streamWatermarkZip)
+    out = streamWatermarkZip(files, { signal: req.signal });
+  } else {
+    // store = ohne Kompression: PNG/MP4 sind schon komprimiert, so geht es schnell
+    const zip = archiver("zip", { store: true, forceZip64: files.reduce((s, f) => s + f.size, 0) > 3.9e9 });
+    out = new PassThrough();
+    const target = out;
+    zip.on("error", (err) => target.destroy(err));
+    zip.pipe(out);
     for (const f of files) zip.file(f.abs, { name: f.rel });
     zip.finalize();
-  } else {
-    // Wasserzeichen: Bild für Bild rechnen und erst nach dem Einpacken das nächste – so liegt höchstens
-    // ein fertiges Bild im Speicher, auch bei 500 Bildern. Videos/Audio kommen unverändert hinein.
-    void (async () => {
-      const errors: string[] = [];
-      const packed = () => new Promise<void>((r) => zip.once("entry", () => r()));
-      for (const f of files) {
-        if (aborted) return;
-        if (IMAGE.test(f.abs)) {
-          try {
-            const { data } = await applyWatermark(f.abs);
-            const done = packed();
-            zip.append(data, { name: f.rel });
-            await done;
-            continue;
-          } catch (err) {
-            errors.push(`${f.rel}: ${err instanceof WatermarkError ? err.message : (err as Error).message}`);
-          }
-        }
-        const done = packed();
-        zip.file(f.abs, { name: f.rel });
-        await done;
-      }
-      if (errors.length) zip.append(`Ohne Wasserzeichen (Fehler):\n\n${errors.join("\n")}\n`, { name: "WASSERZEICHEN-FEHLER.txt" });
-      zip.finalize();
-    })().catch((err) => out.destroy(err));
+    req.signal.addEventListener("abort", () => zip.abort());
   }
 
   return new Response(Readable.toWeb(out) as ReadableStream, {
