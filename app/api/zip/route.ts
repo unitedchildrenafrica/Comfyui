@@ -4,7 +4,7 @@ import archiver from "archiver";
 import type { NextRequest } from "next/server";
 import { config } from "@/lib/server/config";
 import { badRequest } from "@/lib/server/http";
-import { type OutputFile, listFolders, listMedia, resolveOutputFile, resolveOutputFolder } from "@/lib/server/zip";
+import { type OutputFile, folderStats, listFolders, listMedia, resolveOutputFile, resolveOutputFolder } from "@/lib/server/zip";
 import { watermarkReady } from "@/lib/server/watermark";
 import { streamWatermarkZip } from "@/lib/server/watermarkZip";
 
@@ -15,9 +15,11 @@ export const maxDuration = 3600;
  * GET /api/zip?folder=wai            → ZIP mit allen Bildern/Videos im Ordner (rekursiv)
  * GET /api/zip?folder=wai&info=1     → { files, bytes } für die Anzeige vorab
  * GET /api/zip?list=1                → { folders } aus dem Ausgabeordner
+ * GET /api/zip?list=1&stats=1        → zusätzlich { stats: { ordner: { files, bytes } } }
  */
 export async function GET(req: NextRequest) {
-  if (req.nextUrl.searchParams.get("list")) return Response.json({ folders: await listFolders() });
+  if (req.nextUrl.searchParams.get("list"))
+    return Response.json({ folders: await listFolders(), ...(req.nextUrl.searchParams.get("stats") ? { stats: await folderStats() } : {}) });
   const folder = req.nextUrl.searchParams.get("folder") ?? "";
   const dir = resolveOutputFolder(folder);
   if (!dir) return badRequest("Ungültiger Ordner");

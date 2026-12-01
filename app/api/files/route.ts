@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { badRequest, errorResponse } from "@/lib/server/http";
-import { deleteFiles, deleteFolder, type FileRef } from "@/lib/server/outputs";
+import { deleteFiles, deleteFolder, deleteFolders, type FileRef } from "@/lib/server/outputs";
 import { outputDirAvailable } from "@/lib/server/zip";
 
 export const dynamic = "force-dynamic";
@@ -19,11 +19,12 @@ export async function DELETE(req: NextRequest) {
  * POST { action: "delete", files: [{ filename, subfolder }] }   – ausgewählte Dateien
  * POST { action: "delete-folder", folder: "wai" }               – ganzer Ordner
  * POST { action: "delete-folder", folder: "", all: true }       – komplette Galerie
+ * POST { action: "delete-folders", folders: ["wai", "pony"] }    – mehrere Ordner auf einmal
  */
 export async function POST(req: NextRequest) {
   try {
     if (!(await outputDirAvailable())) return badRequest("Ausgabeordner nicht gefunden (OUTPUT_DIR)");
-    const body = (await req.json()) as { action?: string; files?: FileRef[]; folder?: string; all?: boolean };
+    const body = (await req.json()) as { action?: string; files?: FileRef[]; folder?: string; folders?: unknown; all?: boolean };
     if (body.action === "delete") {
       if (!Array.isArray(body.files) || !body.files.length) return badRequest("Keine Dateien gewählt");
       return Response.json(await deleteFiles(body.files));
@@ -33,6 +34,15 @@ export async function POST(req: NextRequest) {
       // Alles löschen nur mit ausdrücklichem all: true
       if (!folder && body.all !== true) return badRequest("Ordner fehlt");
       return Response.json(await deleteFolder(folder));
+    }
+    if (body.action === "delete-folders") {
+      const folders = Array.isArray(body.folders) ? body.folders.map(String) : [];
+      if (!folders.length) return badRequest("Keine Ordner gewählt");
+      try {
+        return Response.json(await deleteFolders(folders));
+      } catch (err) {
+        return badRequest((err as Error).message);
+      }
     }
     return badRequest("Unbekannte Aktion");
   } catch (err) {

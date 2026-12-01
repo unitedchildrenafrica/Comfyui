@@ -45,6 +45,20 @@ export async function listMedia(dir: string): Promise<OutputFile[]> {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
+/** Dateien/Größe je Ordner (inkl. Unterordner) – ein Durchgang über den ganzen Ausgabeordner. */
+export async function folderStats(): Promise<Record<string, { files: number; bytes: number }>> {
+  const stats: Record<string, { files: number; bytes: number }> = {};
+  for (const f of await listMedia(path.resolve(config.outputDir))) {
+    const parts = f.rel.split(path.sep).slice(0, -1);
+    for (let i = 1; i <= parts.length; i++) {
+      const s = (stats[parts.slice(0, i).join("/")] ??= { files: 0, bytes: 0 });
+      s.files++;
+      s.bytes += f.size;
+    }
+  }
+  return stats;
+}
+
 /** Ordner im Ausgabeordner (bis zwei Ebenen tief), z. B. "wai", "video/2026-10-28". */
 export async function listFolders(): Promise<string[]> {
   const root = path.resolve(config.outputDir);
