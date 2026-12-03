@@ -4,14 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const TABS = [
+  { href: "/circle", label: "Circle", icon: "👑" },
   { href: "/bild", label: "Bild", icon: "🖼️" },
   { href: "/video", label: "Video", icon: "🎬" },
-  // vorübergehend: Fotos per OpenAI im Knete-Stil (app/knete)
-  { href: "/knete", label: "Knete", icon: "🎨" },
   { href: "/queue", label: "Queue", icon: "⏳" },
   { href: "/galerie", label: "Galerie", icon: "🗂️" },
   { href: "/notizen", label: "Notizen", icon: "📝" },
   { href: "/einstellungen", label: "Setup", icon: "⚙️" },
+  { href: "/fotos", label: "Fotos", icon: "📷" },
 ];
 
 export function BottomNav() {

@@ -2,7 +2,7 @@
 
 Mobile Web-App (Next.js) für ComfyUI. Läuft direkt auf dem GPU-Pod (Vast.ai / RunPod) neben ComfyUI und ist über einen Cloudflare Tunnel unter **https://comfy.comfyusel.uk** erreichbar.
 
-- **Bild:** WAI / Pony / Anima, bedient wie TensorHub Text2Img, Einzel- und Batch-Prompts (200+ Blöcke, alle sofort serverseitig in der Queue)
+- **Bild:** WAI / Pony / Anima / Krea 2 Turbo, bedient wie TensorHub Text2Img, Einzel- und Batch-Prompts (200+ Blöcke, alle sofort serverseitig in der Queue)
 - **Video:** MiniMax H3 (DaSiWa-Director), Prompt-Blöcke, Referenzbilder und Audio
 - **Warteschlange, Galerie, Einstellungen**, Login mit einem Passwort, als PWA installierbar
 
@@ -38,14 +38,13 @@ Das ist `GH_TOKEN`.
 |---|---|---|
 | `APP_PASSWORD` | ja | Login-Passwort der App |
 | `CIVITAI_TOKEN` | ja | Civitai-API-Token für die Modell-Downloads |
-| `HF_TOKEN` | für `video` | Hugging-Face-Token für die H3-Modelle |
+| `HF_TOKEN` | für `video` | Hugging-Face-Token für die H3-Modelle (Krea 2 lädt auch ohne) |
 | `GH_TOKEN` | ja (privates Repo) | Read-only-Token aus Schritt 2 |
 | `CF_TUNNEL_TOKEN` | empfohlen | Tunnel-Token aus Schritt 1. Fehlt er, startet ein Quick Tunnel mit zufälliger `trycloudflare.com`-Adresse |
 | `DISCORD_WEBHOOK_URL` | nein | Schickt „Pod bereit: …“ plus GPU-Name, sobald alles läuft (beim Quick Tunnel mit der zufälligen Adresse) |
 | `SESSION_SECRET` | nein | Signiert das Login-Cookie. Ohne Angabe wird einer erzeugt und in `DATA_DIR` gespeichert |
 | `COMFY_URL` | nein | Standard im Pod-Skript `http://127.0.0.1:18188` |
 | `DATA_DIR` | nein | Standard `/workspace/pod-frontend-data` (Presets, Job-Einstellungen) |
-| `OPENAI_API_KEY` | nein | Nur für den Tab **Knete** (Fotos im Knete-Stil über OpenAI). Im Server-Modus stattdessen `bash /root/setup-server.sh openai` |
 
 ### 4. Setup-Skript für jeden neuen Pod
 
@@ -53,7 +52,7 @@ Das ist `GH_TOKEN`.
 
 | Modus | Inhalt |
 |---|---|
-| `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Aniverse Pony, Pony V6, Nova 3DCG, Illu-Merge, Anima (+ Turbo, Encoder, VAE), Remacri, Bild-LoRAs |
+| `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Aniverse Pony, Pony V6, Nova 3DCG, Illu-Merge, Anima (+ Turbo, Encoder, VAE), Krea 2 Turbo (+ Encoder, 2 LoRAs), Remacri, Bild-LoRAs |
 | `video` | MiniMax H3 Singularity: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs, TAE, RIFE, H3-LoRAs, x264-Patch |
 | `alles` | beides |
 
@@ -107,6 +106,8 @@ In der **Galerie** einen Ordner wählen (z. B. `wai`, `anima`, `video`) → **�
 
 **Galerie verwalten:** „Verwalten“ oben rechts → Bilder/Videos antippen (oder „Alle“) → **⬇** lädt eins direkt bzw. mehrere als ZIP, **🗑** löscht die Auswahl. Im Verwalten-Modus gibt es außerdem **„Ordner … löschen“** (gewählter Ordner) bzw. **„Ganze Galerie löschen“** (Alle Ordner) – zur Sicherheit nur nach Eintippen von `LÖSCHEN`. Im Server-Modus wird auf dem Server gelöscht; der Spiegel holt gelöschte Dateien nicht erneut vom Pod.
 
+**Gelöschte Sets neu generieren:** Galerie → **„↻ Gelöschte Sets neu generieren“**. Jeder Job liegt mit Prompt, Seed und allen Einstellungen in `DATA_DIR/jobs` – auch wenn die Bilder gelöscht sind. Die Seite zeigt die Sets (ein Batch = ein Set, Einzelbilder je Ordner und Tag), neueste zuerst, filterbar nach Ordner, mit Status der Modelle (✓ auf dem Pod, ⬇ über gespeicherten Link nachladbar, ✗ kein Link). Ausgewählte Sets werden mit Original-Seeds in denselben Ordner unter denselben Namen eingereiht; liegt ein Modell nach dem Neu-Laden in einem anderen Unterordner, wird es trotzdem gefunden. Fehlt ein Modell, wird nur dieses Set übersprungen. Videos landen im Ordner `video/<heutiges Datum>`.
+
 **Favoriten sind geschützt:** Wird ein Favorit aus der Galerie gelöscht (einzeln, Auswahl, Ordner oder „Ganze Galerie“), verschwindet er aus „Alle“ und den Ordnern, bleibt aber unter ⭐ – die Datei wandert in `DATA_DIR/favorites-files`. Endgültig weg ist er erst, wenn er unter ⭐ gelöscht bzw. der Stern entfernt wird.
 
 ### 6b. Notizen (Aufträge, Posten, Charaktere …)
@@ -136,21 +137,21 @@ bash /root/setup-server.sh patreon
 
 und Client ID, Client Secret, Creator's Access Token und Creator's Refresh Token eingeben (werden nicht angezeigt, landen in `/etc/pod-frontend.env`). Abgelaufene Tokens erneuert die App selbst (`DATA_DIR/patreon-tokens.json`). Zum lokalen Testen gibt es `dev/mock-patreon.mjs`.
 
-### 6d. Knete-Stil (vorübergehend, über OpenAI)
+### Inner Circle: Mitglieder-Tabelle
 
-Tab **🎨 Knete**: eigene Fotos 1:1 im Stil deiner Knete-Bilder neu erzeugen. Läuft über die OpenAI-Bild-API (Standard: GPT Image 2.6 „Sunburst“), **nicht** über ComfyUI – geht also auch ohne Pod.
+Tab **👑 Circle** (ganz links): eine Zeile pro Inner-Circle-Mitglied wie in der früheren Google-Tabelle. Name, Stufe, Betrag, Beitritt, letzte und nächste Zahlung kommen automatisch aus Patreon (stündlich, „↻ Patreon“ fragt sofort ab); **Tage bis Zahlung** in Ampelfarben (rot ≤ 7, orange 8–14, grün ab 15); nach dem Zahltag zählt der Countdown ins Minus (0, -1, -2 …), bis „Angeschrieben ✓“ getippt ist – erst dann zählt er bis zur nächsten Zahlung. Wer schon Mitglied war, als der Tab kam, startet grün (gilt bis zur nächsten Zahlung als erledigt). Seit über zwei Zahlungsperioden keine Zahlung (monatlich ~2 Monate, jährlich ~13 Monate) → unter „Ehemalige“. Per Antippen: **Discord**, **Bot** (Name seines Discord-Bots), **Angeschrieben**, **Antwort**, **Set gewünscht** (Vorschläge aus den Galerie-Ordnern) und **Hat es**. Angeschrieben/Antwort/Set/Hat es gelten pro Zahlung – bei der nächsten Abbuchung stehen sie wieder auf „offen“, der alte Monat steht im Verlauf (Namen antippen). Kennzahlen und Filter oben (Anschreiben, Wartet auf Antwort, Set liefern, Zahlt bald, Abgelehnt, Ehemalige). **＋ Mitglied** für Leute ohne Patreon, mit „💰 Zahlung erhalten“. Gespeichert in `DATA_DIR/inner-circle.json`; frühere Häkchen „angeschrieben“ werden einmal übernommen.
 
-1. **Stil-Referenzen:** 3–6 eigene Knete-Bilder hochladen (bis 10). Sie bleiben gespeichert (`DATA_DIR/knete/refs`).
-2. **Fotos auswählen** (auch 50+ auf einmal), optional Ordnername → **Umwandeln**. Jedes Foto wird nach dem Hochladen sofort auf dem Server in die Warteschlange gestellt; nach dem Hochladen darf das Handy gesperrt werden. Unterbrochene Aufträge laufen nach einem Neustart der App von selbst weiter.
-3. Ergebnisse: in der Auftragskarte (antippen = Vollbild, „👆 Vorher“ gedrückt halten zum Vergleichen, wischen), als **📦 ZIP** oder in der Galerie unter dem Ordner `knete/<name>` (Dateien in `OUTPUT_DIR/knete/`).
+**Discord-Namen automatisch (🔗):** Hat ein Mitglied Discord in seinem Patreon-Konto verbunden, liefert Patreon die Discord-ID; ein Discord-Bot holt dazu den Benutzernamen (`GET /users/{id}`, höchstens alle 24 h, Zwischenspeicher `DATA_DIR/discord-names.json`). Einmal einrichten: `bash /root/setup-server.sh discord` und den Token eines Bots eingeben (eigener kleiner Bot reicht – keine Rechte, muss auf keinem Server sein; Token liegt nur in `/etc/pod-frontend.env`). Selbst eingetragene Namen gehen vor, leeren holt den automatischen zurück. Lokal testen: `node dev/mock-discord.mjs` + `DISCORD_API_BASE=http://127.0.0.1:18881 DISCORD_BOT_TOKEN=mock-bot`. Ist zu wenig Platz für alle Spalten (Handy, Rechner mit offener Notizen-Leiste), kommen die Spalten zum Antippen direkt nach dem Namen.
 
-Pro Auftrag: Abbrechen, „Fehler nochmal“, einzelne Bilder neu erzeugen, weitere Fotos hinzufügen. Die Kosten werden aus den Token-Angaben von OpenAI mitgerechnet (Preise der GPT-Image-2.x-Modelle, Standard-Tarif). Ist der Schlüssel ungültig oder das Guthaben leer, hält der Auftrag an („▶ Fortsetzen“). Fotos, die der Inhaltsfilter von OpenAI ablehnt, werden als Fehler angezeigt; der Rest läuft weiter.
+### Wasserzeichen beim Herunterladen
 
-**Schlüssel:** platform.openai.com → API keys (das ChatGPT-Abo gilt dafür nicht, die API wird separat abgerechnet). Server-Modus: `bash /root/setup-server.sh openai`. Direkt auf dem Pod: `OPENAI_API_KEY` im Template.
+**Einstellungen → 💧 Wasserzeichen:** Logo hochladen (PNG mit Transparenz, JPG, WebP) und wie im Desktop-Programm einstellen: Größe *Proportional* (x % relativ zu Längster/Kürzester Seite, Breite, Höhe), *Anpassen*, *Strecken*, *Gekachelt*; Ankerpunkt (9 Positionen) mit Versatz X/Y in px; Deckkraft; „Alphakanal nicht benutzen“. Vorschau mit dem neuesten Galerie-Bild. In der **Galerie** „💧 mit Wasserzeichen herunterladen“ einschalten – gilt für Ordner-ZIP, Auswahl-ZIP, Einzel- und Vollbild-Download. Gerechnet wird beim Download in voller Auflösung (PNG bleibt PNG, verlustfrei); die Originale bleiben unverändert. Gespeichert in `DATA_DIR/watermark.json` und `DATA_DIR/watermark/`.
 
-**Lokal testen:** `node dev/mock-openai.mjs` und die App mit `OPENAI_BASE_URL=http://127.0.0.1:8199/v1 OPENAI_API_KEY=test` starten.
+### Fotos: eigene Bilder und Videos
 
-**Wieder entfernen:** Ordner `app/knete`, `app/api/knete`, `lib/knete.ts`, `lib/server/knete.ts`, `instrumentation.ts`, den Eintrag in `components/BottomNav.tsx` und diesen Abschnitt löschen.
+Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; Bilder und Videos vom Handy hochladen (mehrere auf einmal), ansehen (Vollbild, wischen), herunterladen, einzeln oder per Auswahl löschen, ganzen Ordner als ZIP. Dateien liegen in `DATA_DIR/fotos/<Ordner>/` – im Server-Modus also auf dem Server und unabhängig von Pods. Hochgeladen wird in Stücken zu 32 MB (Cloudflare lässt pro Anfrage nur ~100 MB durch), bricht das Netz ab, wird das Stück wiederholt. Halbe Uploads räumt die App nach einem Tag weg.
+
+**LoRA-Reihenfolge:** Überall, wo LoRAs zur Auswahl stehen, kommen die zuletzt über die App heruntergeladenen zuerst (Datum aus `model-links.json`), danach alle übrigen alphabetisch.
 
 ### 6e. Bild animieren (Wan 2.2, bei Bedarf)
 
@@ -179,7 +180,7 @@ Handy ──► comfy.comfyusel.uk ──► Server (App, Galerie, Bots)
 curl -fsSL -H "Authorization: Bearer DEIN_GH_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/unitedchildrenafrica/Comfyui/contents/server/setup-server.sh?ref=main" -o /root/setup-server.sh && bash /root/setup-server.sh
 ```
 
-Beim ersten Mal fragt das Skript nach GitHub-Token, App-Passwort und dem bisherigen `CF_TUNNEL_TOKEN`. Am Ende zeigt es das **POD_SECRET** an. Es richtet App und Tunnel als systemd-Dienste ein: Start beim Booten, Neustart bei Absturz, max. 1,5 GB RAM, damit Platz für die Bots bleibt. **Update:** `bash /root/setup-server.sh` erneut ausführen.
+Beim ersten Mal fragt das Skript nach GitHub-Token, App-Passwort und dem bisherigen `CF_TUNNEL_TOKEN` und zeigt das **POD_SECRET** an (bei späteren Updates nur gekürzt; ganz anzeigen: `bash /root/setup-server.sh secret`). Es richtet App und Tunnel als systemd-Dienste ein: Start beim Booten, Neustart bei Absturz, max. 1,5 GB RAM, damit Platz für die Bots bleibt. **Update:** `bash /root/setup-server.sh` erneut ausführen.
 
 **2. Im Vast-Template:**
 - **eintragen:** `VPS_URL=https://comfy.comfyusel.uk` und `POD_SECRET=…` (aus Schritt 1)
@@ -197,6 +198,15 @@ In der App zeigt **Setup → Pods**, welche Pods verbunden sind. Optional geht s
 Logs auf dem Server: `journalctl -u pod-frontend -f`. Auf dem Pod: `/workspace/logs/gateway.log`, `heartbeat.log`.
 
 ---
+
+### Auto-Löschen: Pod löscht sich nach 3 h ohne Job
+
+Auf jedem Vast-Pod läuft `pod/idle-watch.mjs` (startet mit `start-frontend.sh`, Log: `/workspace/logs/idle-watch.log`). Hat der Pod **3 Stunden lang nichts generiert**, zerstört er sich selbst über die Vast-API und kostet danach nichts mehr. Die Bilder und Videos liegen dann längst auf dem Server.
+
+- „Nichts generiert“: ComfyUI-Warteschlange leer, kein Job fertig geworden, kein `setup.sh` und kein Modell-Download der App läuft. Jeder neue Job setzt die Uhr zurück. Ein frischer Pod, der nie benutzt wird, wird 3 h nach dem Start gelöscht.
+- 15 Minuten vorher kommt eine Warnung per Discord (falls `DISCORD_WEBHOOK_URL` gesetzt ist). Unter **Setup → Pods** steht, wann gelöscht wird. Etwas generieren, dann bleibt der Pod an.
+- Genutzt wird der eingeschränkte Schlüssel, den Vast in jeden Pod legt (`CONTAINER_ID`, `CONTAINER_API_KEY`). Er darf nur diesen einen Pod starten, stoppen oder löschen. Auf RunPod passiert nichts.
+- Andere Zeit: `IDLE_DELETE_HOURS=5` im Pod-Template. Aus: `IDLE_DELETE_HOURS=0`.
 
 ## Release / Deployment
 

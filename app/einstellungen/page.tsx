@@ -6,6 +6,7 @@ import { ComfyDown, ErrorBox, Field } from "@/components/ui";
 import { api, ApiError } from "@/lib/client";
 import type { ImageGenerator } from "@/lib/types";
 import { PodCards, type PodsResponse } from "./PodCards";
+import { WatermarkSettingsCard } from "./Watermark";
 
 interface Status {
   comfyVersion: string;
@@ -117,8 +118,8 @@ export default function SettingsPage() {
       {app && (
         <section className="card space-y-3 p-4">
           <h2 className="font-semibold">Standards</h2>
-          <div className="grid grid-cols-3 gap-2">
-            {(["wai", "pony", "anima"] as const).map((g) => (
+          <div className="grid grid-cols-2 gap-2">
+            {(["wai", "pony", "anima", "krea2"] as const).map((g) => (
               <Field key={g} label={`Ordner ${g}`}>
                 <input className="input" value={app.folders[g]} onChange={(e) => setApp({ ...app, folders: { ...app.folders, [g]: e.target.value } })} />
               </Field>
@@ -132,6 +133,8 @@ export default function SettingsPage() {
           </button>
         </section>
       )}
+
+      <WatermarkSettingsCard />
 
       <section className="card space-y-2 p-4">
         <h2 className="font-semibold">Presets</h2>

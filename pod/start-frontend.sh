@@ -7,7 +7,8 @@
 #   GH_TOKEN            Read-only-Token für das private Repo (Release-Download)
 #   CF_TUNNEL_TOKEN     Token des festen Cloudflare Tunnels (sonst Quick Tunnel)
 #   SESSION_SECRET      optional – sonst wird einer erzeugt und in DATA_DIR gespeichert
-#   DISCORD_WEBHOOK_URL optional – Nachricht, sobald der Pod bereit ist
+#   DISCORD_WEBHOOK_URL optional – Nachricht, sobald der Pod bereit ist (und Auto-Löschen-Warnung)
+#   IDLE_DELETE_HOURS   optional, Standard 3 – Vast-Pod löscht sich nach so vielen Stunden ohne Job (0 = aus)
 #   GH_REPO             optional, Standard: unitedchildrenafrica/Comfyui
 #   COMFY_URL           optional, Standard: http://127.0.0.1:18188 (Port aus setup.sh)
 #   WAIT_FOR_COMFY      optional, Sekunden warten auf ComfyUI vor dem Tunnel-Start (Standard 600, 0 = sofort)
@@ -168,6 +169,18 @@ log "Starte App auf 127.0.0.1:$PORT …"
 echo $! > "$RUN_DIR/frontend.pid"
 disown || true
 
+# --- Auto-Löschen: nach IDLE_DELETE_HOURS (Standard 3) ohne Job löscht sich der Vast-Pod ---
+stop_pid idle-watch
+if [ -f "$APP_DIR/idle-watch.mjs" ]; then
+  (
+    export COMFY_URL APP_URL="http://127.0.0.1:$PORT" IDLE_STATE_FILE="$RUN_DIR/idle.json" POD_ID="${POD_ID:-$(hostname 2>/dev/null)}"
+    exec node "$APP_DIR/idle-watch.mjs" >> "$LOG_DIR/idle-watch.log" 2>&1
+  ) </dev/null >/dev/null 2>&1 &
+  echo $! > "$RUN_DIR/idle-watch.pid"
+  disown || true
+  log "Auto-Löschen-Wächter läuft (Log: $LOG_DIR/idle-watch.log, IDLE_DELETE_HOURS=${IDLE_DELETE_HOURS:-3})"
+fi
+
 # --- Server-Modus: Gateway + Tunnel + Anmeldung beim Server ------------------------
 if [ "$AGENT" = 1 ]; then
   GATEWAY_PORT="${GATEWAY_PORT:-18189}"
@@ -226,7 +239,7 @@ if [ "$AGENT" = 1 ]; then
   log "Pod-Kennung $POD_ID · Setup „$POD_KIND“"
   : > "$LOG_DIR/heartbeat.log"
   (
-    export VPS_URL POD_SECRET GPU_URL GPU_NAME LOG_DIR POD_ID POD_KIND
+    export VPS_URL POD_SECRET GPU_URL GPU_NAME LOG_DIR POD_ID POD_KIND RUN_DIR
     # Kein Abbruch bei Fehlern: „noch keine Adresse“ (grep findet nichts) ist hier normal
     set +e +o pipefail
     ok=0
@@ -264,7 +277,7 @@ if [ "$AGENT" = 1 ]; then
           echo " $(date '+%H:%M:%S') warte auf Tunnel-Adresse …${hint:+ letzter Tunnel-Fehler: $hint}" >> "$LOG_DIR/heartbeat.log"
         fi
       elif curl -fsS -m 20 -X POST "$VPS_URL/api/pod/register" -H "x-pod-secret: $POD_SECRET" \
-          -H "content-type: application/json" -d "{\"url\":\"$url\",\"gpu\":\"$GPU_NAME\",\"id\":\"$POD_ID\",\"kind\":\"$POD_KIND\"}" >> "$LOG_DIR/heartbeat.log" 2>&1; then
+          -H "content-type: application/json" -d "{\"url\":\"$url\",\"gpu\":\"$GPU_NAME\",\"id\":\"$POD_ID\",\"kind\":\"$POD_KIND\",\"idle\":$(cat "$RUN_DIR/idle.json" 2>/dev/null || echo null)}" >> "$LOG_DIR/heartbeat.log" 2>&1; then
         echo " $(date '+%H:%M:%S') $url" >> "$LOG_DIR/heartbeat.log"
         ok=1
       fi

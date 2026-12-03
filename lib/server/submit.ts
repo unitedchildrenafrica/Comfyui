@@ -1,10 +1,12 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { parseBatch, type BatchError } from "../batch";
 import { buildWorkflow as buildAnima } from "../builders/anima";
+import { buildWorkflow as buildKrea2 } from "../builders/krea2";
+import { krea2Problems } from "../krea2";
 import { buildWorkflow as buildH3, h3PromptText } from "../builders/h3";
 import { buildWorkflow as buildWai } from "../builders/wai";
 import { parseVideoBatch, settingsForItem } from "../h3batch";
-import type { H3Settings, ImageSettings, JobRecord, PromptItem } from "../types";
+import type { BatchRecord, H3Settings, ImageSettings, JobRecord, PromptItem } from "../types";
 import { type DetailerOptions, type InputSpec, adetailerWanted } from "../builders/detailer";
 import { ComfyPromptError, comboValues, getNodeInfo, nodeExists, queuePrompt } from "./comfy";
 import { getClientId, registerPromptNodes } from "./events";
@@ -12,6 +14,7 @@ import { ensureRefsOnPod } from "./refs";
 import { refLimitError } from "../h3refs";
 import { getAppSettings, saveBatch, saveJob } from "./store";
 import { currentPod, serverMode, withRole } from "./podLink";
+import { type ModelLists, jobFolder, remapJobModels, uniqueModels } from "../restore";
 
 /** Pod, auf dem gerade eingereiht wird (Server-Modus) */
 const podHere = () => (serverMode() ? currentPod()?.id : undefined);
@@ -27,14 +30,16 @@ export function randomSeed() {
 }
 
 export function promptItems(s: ImageSettings, defaultNegative: string): PromptItem[] {
+  // Krea 2: kein Negativ (CFG 1) – negative:-Zeilen im Batch werden ignoriert
+  const noNegative = s.generator === "krea2";
   if (s.promptMode === "batch") {
-    const { items, errors } = parseBatch(s.batchText, s.negative.trim() || defaultNegative);
+    const { items, errors } = parseBatch(s.batchText, noNegative ? "" : s.negative.trim() || defaultNegative, { ignoreNegative: noNegative });
     if (errors.length) throw new BatchParseError(errors);
     if (!items.length) throw new BatchParseError([{ block: 0, message: "Keine Prompts gefunden" }]);
     return items;
   }
   if (!s.positive.trim()) throw new BatchParseError([{ block: 0, message: "Positiver Prompt ist leer" }]);
-  return [{ positive: s.positive.trim(), negative: s.negative.trim() || defaultNegative, name: "bild" }];
+  return [{ positive: s.positive.trim(), negative: noNegative ? "" : s.negative.trim() || defaultNegative, name: "bild" }];
 }
 
 export interface SubmitResult {
@@ -53,30 +58,49 @@ export function submitImageJobs(input: ImageSettings): Promise<SubmitResult> {
   return withRole("bild", () => submitImageJobsHere(input));
 }
 
+export class PreflightError extends Error {
+  constructor(public problems: string[]) {
+    super(problems.join(" · "));
+  }
+}
+
+/** Krea 2: Dateien, CLIPLoader-Typ „krea2“ und LoraLoaderModelOnly vor dem Start prüfen. */
+async function assertKrea2Ready(s: ImageSettings) {
+  const [unet, clip, vae, modelOnly] = await Promise.all(["UNETLoader", "CLIPLoader", "VAELoader", "LoraLoaderModelOnly"].map((n) => getNodeInfo(n)));
+  const problems = krea2Problems(s, {
+    unets: comboValues(unet, "unet_name"),
+    clips: comboValues(clip, "clip_name"),
+    vaes: comboValues(vae, "vae_name"),
+    clipTypes: comboValues(clip, "type"),
+    modelOnlyLoras: !!modelOnly,
+  });
+  if (problems.length) throw new PreflightError(problems);
+}
+
 async function submitImageJobsHere(input: ImageSettings): Promise<SubmitResult> {
   const app = await getAppSettings();
   const settings = { ...input, folder: input.folder.trim() || app.folders[input.generator] };
   const items = promptItems(settings, app.defaultNegative);
   const clientId = getClientId();
 
-  let shiftNode: "ModelSamplingAuraFlow" | "ModelSamplingSD3" | null = null;
-  if (settings.generator === "anima" && settings.shiftEnabled) {
-    shiftNode = (await nodeExists("ModelSamplingAuraFlow"))
-      ? "ModelSamplingAuraFlow"
-      : (await nodeExists("ModelSamplingSD3"))
-        ? "ModelSamplingSD3"
-        : null;
-  }
+  const shiftNode = await imageShiftNode(settings);
 
-  const detailer = adetailerWanted(settings) ? await detailerOptions(settings) : undefined;
+  if (settings.generator === "krea2") await assertKrea2Ready(settings);
+  const detailer = await imageDetailer(settings);
 
   const batchId = randomUUID().replace(/-/g, "").slice(0, 16);
   const result: SubmitResult = { batchId, promptIds: [], seeds: [], failed: [] };
+  const jobSettings: ImageSettings = { ...settings, batchText: "" };
 
   for (const [index, prompt] of items.entries()) {
     const seed = settings.seed ?? randomSeed();
     const input = { settings, prompt, seed };
-    const wf = settings.generator === "anima" ? buildAnima(input, { shiftNode, detailer }) : buildWai(input, { detailer });
+    const wf =
+      settings.generator === "krea2"
+        ? buildKrea2(input)
+        : settings.generator === "anima"
+          ? buildAnima(input, { shiftNode, detailer })
+          : buildWai(input, { detailer });
     try {
       const promptId = await queuePrompt(wf, clientId);
       registerPromptNodes(promptId, wf);
@@ -87,7 +111,9 @@ async function submitImageJobsHere(input: ImageSettings): Promise<SubmitResult> 
         podId: podHere(),
         kind: "image",
         generator: settings.generator,
-        settings,
+        // Den Prompt hat jeder Job selbst – den ganzen Batch-Text nicht in jede Job-Datei kopieren
+        // (200 Prompts × 200 Jobs wären sonst Dutzende MB pro Batch)
+        settings: jobSettings,
         prompt,
         seed,
         batchId: items.length > 1 ? batchId : undefined,
@@ -209,6 +235,104 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
     await saveBatch({ id: batchId, generator: "h3", promptIds: result.promptIds, total: items.length, createdAt: Date.now() });
   }
   return result;
+}
+
+async function imageShiftNode(s: ImageSettings): Promise<"ModelSamplingAuraFlow" | "ModelSamplingSD3" | null> {
+  if (s.generator !== "anima" || !s.shiftEnabled) return null;
+  if (await nodeExists("ModelSamplingAuraFlow")) return "ModelSamplingAuraFlow";
+  if (await nodeExists("ModelSamplingSD3")) return "ModelSamplingSD3";
+  return null;
+}
+
+const imageDetailer = (s: ImageSettings) => (s.generator !== "krea2" && adetailerWanted(s) ? detailerOptions(s) : Promise.resolve(undefined));
+
+/**
+ * „Gelöschte Sets neu generieren“: Jobs mit ihren gespeicherten Einstellungen, Prompts und Seeds
+ * erneut einreihen – gleiche Ordner und Dateinamen. Jede Gruppe (= ein altes Set) wird ein neuer
+ * Batch. Fehlen Modelle auf dem Pod, wird die Gruppe übersprungen statt halb gestartet.
+ */
+export async function resubmitJobs(groups: JobRecord[][], lists: ModelLists): Promise<SubmitResult> {
+  const result: SubmitResult = { batchId: "", promptIds: [], seeds: [], failed: [] };
+  const clientId = getClientId();
+  for (const group of groups) {
+    if (!group.length) continue;
+    const role = group[0].kind === "video" ? "video" : "bild";
+    const name = group.length > 1 ? `${jobFolder(group[0])} (${group.length} Jobs)` : group[0].label;
+    try {
+      const batchId = await withRole(role, () => resubmitGroup(group, lists, clientId, result));
+      if (groups.length === 1 && batchId) result.batchId = batchId;
+    } catch (err) {
+      result.failed.push({
+        name,
+        error: err instanceof Error ? err.message : String(err),
+        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
+      });
+    }
+  }
+  return result;
+}
+
+async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: string, result: SubmitResult): Promise<string | null> {
+  // Animationen (Wan) kommen hier nicht an (siehe jobSummaries) – nur Bild- und H3-Jobs
+  if (group.some((j) => j.generator === "wan")) throw new Error("Animationen lassen sich nicht neu generieren");
+  const remapped = group.map((job) => ({ job, ...remapJobModels(job as JobRecord & { settings: ImageSettings | H3Settings }, lists) }));
+  const missing = uniqueModels(remapped.flatMap((r) => r.missing));
+  if (missing.length) throw new Error(`Modell fehlt auf dem Pod: ${missing.map((m) => m.name).join(", ")}`);
+
+  const batchId = group.length > 1 ? randomUUID().replace(/-/g, "").slice(0, 16) : undefined;
+  const kind = group[0].kind;
+  // Bild: Shift-Node und ADetailer einmal pro Set vom Pod holen (Einstellungen sind im Set gleich)
+  const first = remapped[0].settings;
+  const shiftNode = kind === "image" ? await imageShiftNode(first as ImageSettings) : null;
+  if (kind === "image" && (first as ImageSettings).generator === "krea2") await assertKrea2Ready(first as ImageSettings);
+  const detailer = kind === "image" ? await imageDetailer(first as ImageSettings) : undefined;
+  if (kind === "video") await ensureRefsOnPod(remapped.flatMap((r) => (r.settings as H3Settings).refs ?? []));
+
+  const ids: string[] = [];
+  for (const [index, { job, settings }] of remapped.entries()) {
+    let wf;
+    if (kind === "video") wf = buildH3({ settings: settings as H3Settings, seed: job.seed });
+    else {
+      const s = settings as ImageSettings;
+      const prompt = job.prompt ?? { positive: s.positive, negative: s.negative, name: job.label || "bild" };
+      const input = { settings: s, prompt, seed: job.seed };
+      wf =
+        s.generator === "krea2"
+          ? buildKrea2(input)
+          : s.generator === "anima"
+            ? buildAnima(input, { shiftNode, detailer })
+            : buildWai(input, { detailer });
+    }
+    try {
+      const promptId = await queuePrompt(wf, clientId);
+      registerPromptNodes(promptId, wf);
+      ids.push(promptId);
+      result.promptIds.push(promptId);
+      result.seeds.push(job.seed);
+      await saveJob({
+        ...job,
+        promptId,
+        podId: podHere(),
+        settings: kind === "image" ? { ...(settings as ImageSettings), batchText: "" } : settings,
+        batchId,
+        index,
+        createdAt: Date.now(),
+        restoredFrom: job.promptId,
+      });
+    } catch (err) {
+      // Scheitert schon der erste Job (z. B. Modell kaputt), scheitern alle → Set abbrechen
+      if (index === 0) throw err;
+      result.failed.push({
+        name: job.label,
+        error: err instanceof Error ? err.message : String(err),
+        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
+      });
+    }
+  }
+  if (batchId && ids.length) {
+    await saveBatch({ id: batchId, generator: group[0].generator as BatchRecord["generator"], promptIds: ids, total: group.length, createdAt: Date.now() });
+  }
+  return batchId ?? null;
 }
 
 /** ADetailer: Eingänge und Erkennungsmodelle vom Pod holen – mit klarer Meldung, wenn etwas fehlt. */

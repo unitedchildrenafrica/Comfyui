@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { readFileSync } from "node:fs";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { type PodInfo, type PodKind, type PodRole, assignRoles, isOnline } from "../podRoles";
+import { type AutoDelete, type PodInfo, type PodKind, type PodRole, assignRoles, isOnline } from "../podRoles";
 
 // Server-Modus: Die App läuft dauerhaft auf einem eigenen Server (z. B. one.com) und spricht
 // über ein Gateway auf den GPU-Pods mit ComfyUI. Jeder Pod meldet sich per /api/pod/register an.
@@ -73,7 +73,7 @@ export function getOnlinePods(): PodInfo[] {
 }
 
 /** Anmeldung bzw. Lebenszeichen eines Pods. changed = neu oder neue Tunnel-Adresse. */
-export async function registerPod(input: { id: string; url: string; gpu?: string; kind: PodKind }) {
+export async function registerPod(input: { id: string; url: string; gpu?: string; kind: PodKind; autoDelete?: AutoDelete | null }) {
   const r = load();
   const now = Date.now();
   const prev = r.pods.find((p) => p.id === input.id);
@@ -87,6 +87,7 @@ export async function registerPod(input: { id: string; url: string; gpu?: string
     // neue Adresse = Pod/Tunnel neu gestartet; die Reihenfolge (wer war zuerst da) bleibt
     registeredAt: prev?.registeredAt ?? now,
     lastSeen: now,
+    autoDelete: input.autoDelete ?? null,
   };
   // Pods werden hier nie wegen eines späten Lebenszeichens entfernt: Das kommt nur ungefähr jede
   // Minute (60 s Pause + Selbsttest der Tunnel-Adresse). Ein Entfernen ließ die Rollen springen und

@@ -23,6 +23,7 @@ export function GET() {
         roles: (["bild", "video"] as const).filter((r) => roles[r] === p.id),
         registeredAt: p.registeredAt,
         lastSeen: p.lastSeen,
+        autoDelete: p.autoDelete ?? null,
         live: { connected: l?.connected ?? false, error: l?.linkError ?? null },
       };
     })

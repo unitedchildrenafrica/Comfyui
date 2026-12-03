@@ -24,6 +24,8 @@ export interface PatreonMember {
   tierIds: string[];
   /** Patreon-Profil */
   url: string | null;
+  /** Discord-User-ID, falls bei Patreon verbunden (alter Stand: fehlt) */
+  discordId?: string | null;
 }
 
 export type MemberState = "contact" | "declined" | "done" | "waiting" | "former";
@@ -70,4 +72,25 @@ export function deDate(iso: string | null): string {
   if (!iso) return "–";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
+/**
+ * Patreon neu abfragen? Kein Stand, älter als eine Stunde, oder ein Stand von vor dem Discord-Update
+ * (Feld discordId fehlt überall) – sonst gäbe es bis zu einer Stunde lang keine Discord-Namen.
+ */
+export function needsPatreonSync(snap: { syncedAt: number; members: { discordId?: unknown }[] } | null, now: number): boolean {
+  if (!snap || now - snap.syncedAt > 60 * 60_000) return true;
+  return snap.members.length > 0 && snap.members.every((m) => !("discordId" in m));
+}
+
+/**
+ * Discord-IDs, zu denen Namen geholt werden: nur Mitglieder der gewählten Stufen (null = alle), die noch
+ * dabei sind (nicht ehemalig) – nicht alle tausend Patreon-Mitglieder. Reihenfolge bleibt, ohne Doppelte.
+ */
+export function discordIdsToFetch(members: { status: string | null; tierIds: string[]; discordId?: string | null }[], tracked: string[] | null): string[] {
+  const t = tracked ? new Set(tracked) : null;
+  const ids = members
+    .filter((m) => m.discordId && m.status && m.status !== "former_patron" && (!t || m.tierIds.some((x) => t.has(x))))
+    .map((m) => m.discordId as string);
+  return [...new Set(ids)];
 }

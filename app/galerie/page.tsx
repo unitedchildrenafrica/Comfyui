@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ComfyDown, ErrorBox, Segmented, Select } from "@/components/ui";
-import { api, ApiError, viewUrl } from "@/lib/client";
+import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import { formatDuration } from "@/lib/format";
 
 interface Item {
@@ -38,17 +39,69 @@ export default function GalleryPage() {
   const [busy, setBusy] = useState(false);
   const [manageMsg, setManageMsg] = useState<string | null>(null);
   const zipForm = useRef<HTMLFormElement>(null);
+  // Verwalten → ganze Ordner auswählen und auf einmal löschen
+  const [folderPick, setFolderPick] = useState(false);
+  const [pickedFolders, setPickedFolders] = useState<Set<string>>(new Set());
+  const [folderStats, setFolderStats] = useState<Record<string, { files: number; bytes: number }>>({});
+  // Wasserzeichen beim Herunterladen (nur wenn in den Einstellungen eingerichtet), im Browser gemerkt
+  const [wmReady, setWmReady] = useState(false);
+  const [wmOn, setWmOn] = useState(false);
+  useEffect(() => {
+    setWmOn(loadLocal<boolean>("pf.gallery.wm", false));
+    api<{ ready: boolean }>("/api/watermark").then((r) => setWmReady(r.ready), () => {});
+  }, []);
+  const wm = wmReady && wmOn;
+  const toggleWm = (v: boolean) => {
+    setWmOn(v);
+    saveLocal("pf.gallery.wm", v);
+  };
+  const dl = (f: Item) => viewUrl(f, { download: "1", ...(wm ? { wm: "1" } : {}) });
 
+  // Seitenweise vom Server, Ordner und Bild/Video filtert der Server – so sind auch alte Ordner vollständig
+  const [next, setNext] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const query = useCallback(
+    (before?: string | null) =>
+      `/api/history?${new URLSearchParams({ limit: "300", ...(folder ? { folder } : {}), ...(kind === "image" || kind === "video" ? { kind } : {}), ...(before ? { before } : {}) })}`,
+    [folder, kind],
+  );
   const load = useCallback(async () => {
+    if (kind === "fav") return;
     try {
-      const r = await api<{ items: Item[]; canDelete?: boolean }>("/api/history?max=500");
+      const r = await api<{ items: Item[]; canDelete?: boolean; next?: string | null }>(query());
       setItems(r.items);
+      setNext(r.next ?? null);
       setCanDelete(!!r.canDelete);
       setError(null);
     } catch (err) {
       setError(err as ApiError);
     }
-  }, []);
+  }, [kind, query]);
+  const loadMore = useCallback(async () => {
+    if (!next || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await api<{ items: Item[]; next?: string | null }>(query(next));
+      setItems((list) => {
+        const have = new Set((list ?? []).map((i) => `${i.subfolder}/${i.filename}`));
+        return [...(list ?? []), ...r.items.filter((i) => !have.has(`${i.subfolder}/${i.filename}`))];
+      });
+      setNext(r.next ?? null);
+    } catch (err) {
+      setError(err as ApiError);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [next, loadingMore, query]);
+  // Automatisch nachladen, wenn das Ende der Liste ins Bild kommt
+  const sentinel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !next) return;
+    const io = new IntersectionObserver((e) => e[0]?.isIntersecting && loadMore(), { rootMargin: "600px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [next, loadMore]);
   const loadFavs = useCallback(() => {
     api<{ items: Item[] }>("/api/favorites")
       .then((r) => setFavs(r.items))
@@ -83,11 +136,22 @@ export default function GalleryPage() {
     [items, diskFolders],
   );
 
+  const loadDiskFolders = useCallback(
+    (stats = false) =>
+      api<{ folders: string[]; stats?: Record<string, { files: number; bytes: number }> }>(`/api/zip?list=1${stats ? "&stats=1" : ""}`)
+        .then((r) => {
+          setDiskFolders(r.folders);
+          if (r.stats) setFolderStats(r.stats);
+        })
+        .catch(() => {}),
+    [],
+  );
   useEffect(() => {
-    api<{ folders: string[] }>("/api/zip?list=1")
-      .then((r) => setDiskFolders(r.folders))
-      .catch(() => {});
-  }, []);
+    loadDiskFolders();
+  }, [loadDiskFolders]);
+  useEffect(() => {
+    if (manage && folderPick) loadDiskFolders(true);
+  }, [manage, folderPick, loadDiskFolders]);
 
   // Anzahl/Größe für den ZIP-Knopf (direkt vom Ausgabeordner, also auch alte Batches)
   const loadZipInfo = useCallback(() => {
@@ -119,6 +183,8 @@ export default function GalleryPage() {
     setManage(false);
     setSelected(new Set());
     setManageMsg(null);
+    setFolderPick(false);
+    setPickedFolders(new Set());
   };
   const forget = (gone: { filename: string; subfolder: string }[]) => {
     const keys = new Set(gone.map(keyOf));
@@ -131,7 +197,7 @@ export default function GalleryPage() {
     if (!selectedItems.length) return;
     if (selectedItems.length === 1) {
       const a = document.createElement("a");
-      a.href = viewUrl(selectedItems[0], { download: "1" });
+      a.href = dl(selectedItems[0]);
       a.download = selectedItems[0].filename;
       a.click();
       return;
@@ -183,9 +249,7 @@ export default function GalleryPage() {
       setSelected(new Set());
       setFolder("");
       await load();
-      api<{ folders: string[] }>("/api/zip?list=1")
-        .then((x) => setDiskFolders(x.folders))
-        .catch(() => {});
+      loadDiskFolders(folderPick);
       loadFavs();
     } catch (err) {
       setManageMsg((err as Error).message);
@@ -193,6 +257,48 @@ export default function GalleryPage() {
       setBusy(false);
     }
   };
+  // Ordner, die schon über einen gewählten Oberordner mitgelöscht werden
+  const coveredBy = (f: string) => [...pickedFolders].find((p) => p !== f && f.startsWith(p + "/")) ?? null;
+  const pickedTop = [...pickedFolders].filter((f) => !coveredBy(f)).sort();
+  const pickedFiles = pickedTop.reduce((n, f) => n + (folderStats[f]?.files ?? 0), 0);
+  const togglePickFolder = (f: string) =>
+    setPickedFolders((s) => {
+      const next = new Set(s);
+      if (next.has(f)) next.delete(f);
+      else next.add(f);
+      return next;
+    });
+  const deletePickedFolders = async () => {
+    if (!pickedTop.length) return;
+    const names = pickedTop.map((f) => `• ${f} (${folderStats[f]?.files ?? 0})`).join("\n");
+    const typed = window.prompt(
+      `Damit löschst du ${pickedTop.length} ${pickedTop.length === 1 ? "Ordner" : "Ordner"} mit zusammen ${pickedFiles} Dateien:\n${names}\n\nDas lässt sich nicht rückgängig machen. Favoriten bleiben unter ⭐ erhalten.\n\nZum Bestätigen LÖSCHEN eintippen:`,
+    );
+    if (typed?.trim().toUpperCase() !== "LÖSCHEN") return;
+    setBusy(true);
+    setManageMsg(null);
+    try {
+      const r = await api<{ deleted: number; failed: string[]; keptFavorites?: number; folders: number }>("/api/files", {
+        method: "POST",
+        json: { action: "delete-folders", folders: pickedTop },
+      });
+      setManageMsg(
+        `${r.folders} ${r.folders === 1 ? "Ordner" : "Ordner"} · ${r.deleted} ${r.deleted === 1 ? "Datei" : "Dateien"} gelöscht${r.keptFavorites ? ` · ${r.keptFavorites === 1 ? "1 Favorit bleibt" : `${r.keptFavorites} Favoriten bleiben`} unter ⭐` : ""}${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}`,
+      );
+      if (folder && pickedTop.some((f) => folder === f || folder.startsWith(f + "/"))) setFolder("");
+      setPickedFolders(new Set());
+      setSelected(new Set());
+      await load();
+      loadDiskFolders(true);
+      loadZipInfo();
+      loadFavs();
+    } catch (err) {
+      setManageMsg((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fmtBytes = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
   const step = (d: number) => setOpen((o) => (o === null ? o : Math.min(shown.length - 1, Math.max(0, o + d))));
 
   useEffect(() => {
@@ -223,6 +329,7 @@ export default function GalleryPage() {
       </div>
       <form ref={zipForm} method="post" action="/api/zip" className="hidden">
         <input type="hidden" name="files" />
+        <input type="hidden" name="wm" value={wm ? "1" : ""} />
       </form>
       {error && (error.comfyDown ? <ComfyDown onRetry={load} /> : <ErrorBox>{error.message}</ErrorBox>)}
       <Segmented
@@ -240,6 +347,11 @@ export default function GalleryPage() {
         }}
       />
       {kind !== "fav" && <Select value={folder} onChange={setFolder} options={[{ value: "", label: "Alle Ordner" }, ...folders]} />}
+      {kind !== "fav" && (
+        <Link href="/galerie/neu-generieren" className="block px-1 text-sm text-accent underline">
+          ↻ Gelöschte Sets neu generieren
+        </Link>
+      )}
       {manage && (
         <section className="card space-y-2 p-3">
           <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen oder löschen.</p>
@@ -247,6 +359,42 @@ export default function GalleryPage() {
             <button type="button" className="btn btn-danger w-full" disabled={busy} onClick={deleteFolderAll}>
               🗑 {folder ? `Ordner „${folder}“ löschen` : "Ganze Galerie löschen"} ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
             </button>
+          )}
+          {canDelete && (
+            <button type="button" className="btn btn-ghost w-full" onClick={() => setFolderPick((v) => !v)} aria-expanded={folderPick}>
+              📁 Ganze Ordner auswählen {folderPick ? "▲" : "▼"}
+            </button>
+          )}
+          {canDelete && folderPick && (
+            <div className="space-y-2">
+              {!diskFolders.length && <p className="text-sm text-muted">Keine Ordner gefunden.</p>}
+              <ul className="max-h-[50vh] divide-y divide-line overflow-y-auto rounded-xl border border-line">
+                {diskFolders.map((f) => {
+                  const depth = f.split("/").length - 1;
+                  const covered = coveredBy(f);
+                  const st = folderStats[f];
+                  return (
+                    <li key={f}>
+                      <label className={`flex min-h-11 items-center gap-3 px-3 text-sm ${covered ? "opacity-50" : ""}`} style={{ paddingLeft: `${12 + depth * 20}px` }}>
+                        <input type="checkbox" className="h-5 w-5" checked={pickedFolders.has(f) || !!covered} disabled={!!covered} onChange={() => togglePickFolder(f)} />
+                        <span className="min-w-0 flex-1 truncate">{depth ? f.split("/").pop() : f}</span>
+                        <span className="shrink-0 text-xs text-muted">{st ? `${st.files} · ${fmtBytes(st.bytes)}` : "…"}</span>
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="flex gap-2">
+                {pickedFolders.size > 0 && (
+                  <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm" onClick={() => setPickedFolders(new Set())}>
+                    Keine
+                  </button>
+                )}
+                <button type="button" className="btn btn-danger min-h-11 flex-1" disabled={!pickedTop.length || busy} onClick={deletePickedFolders}>
+                  {busy ? "Lösche …" : pickedTop.length ? `🗑 ${pickedTop.length} Ordner löschen (${pickedFiles} ${pickedFiles === 1 ? "Datei" : "Dateien"})` : "Ordner antippen zum Auswählen"}
+                </button>
+              </div>
+            </div>
           )}
           {manageMsg && <p className="text-sm text-soft">{manageMsg}</p>}
         </section>
@@ -256,9 +404,16 @@ export default function GalleryPage() {
           {favs.length ? "Mit ◀ ▶ die Reihenfolge ändern. Im Vollbild mit ⭐ hinzufügen oder entfernen." : "Noch keine Favoriten – im Vollbild auf ☆ tippen."}
         </p>
       )}
+      {wmReady && (
+        <label className="card flex min-h-11 items-center gap-3 px-3 text-sm">
+          <input type="checkbox" className="h-5 w-5" checked={wmOn} onChange={(e) => toggleWm(e.target.checked)} />
+          <span className="flex-1">💧 mit Wasserzeichen herunterladen</span>
+          <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
+        </label>
+      )}
       {kind !== "fav" && zipInfo && zipInfo.files > 0 && (
-        <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}`} download>
-          📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
+        <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}${wm ? "&wm=1" : ""}`} download>
+          📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP{wm ? " 💧" : ""} ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
         </a>
       )}
       {items && kind !== "fav" && !shown.length && <p className="px-1 text-sm text-muted">Noch keine Outputs.</p>}
@@ -303,6 +458,13 @@ export default function GalleryPage() {
           </div>
         ))}
       </div>
+      {kind !== "fav" && next && (
+        <div ref={sentinel} className="py-2">
+          <button type="button" className="btn btn-ghost w-full" disabled={loadingMore} onClick={loadMore}>
+            {loadingMore ? "Lade …" : "Mehr laden"}
+          </button>
+        </div>
+      )}
 
       {manage && (
         <div className="sticky-action">
@@ -416,7 +578,7 @@ export default function GalleryPage() {
                 🗑
               </button>
             )}
-            <a className="btn btn-ghost" href={viewUrl(current, { download: "1" })}>
+            <a className="btn btn-ghost" href={dl(current)}>
               Download
             </a>
             <button

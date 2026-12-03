@@ -69,24 +69,42 @@ async function pruneEmpty(dir: string, root: string) {
 
 /** Alle Bilder/Videos eines Ordners löschen. folder "" = die ganze Galerie. */
 export async function deleteFolder(folder: string): Promise<{ deleted: number; failed: string[]; keptFavorites: number }> {
-  const dir = resolveOutputFolder(folder);
-  if (!dir) throw new Error("Ungültiger Ordner");
+  const { folders: _n, ...r } = await removeFolders([folder]);
+  return r;
+}
+
+/** Mehrere Ordner auf einmal löschen ("" ist hier nicht erlaubt – dafür deleteFolder("")). */
+export async function deleteFolders(folders: string[]): Promise<{ deleted: number; failed: string[]; keptFavorites: number; folders: number }> {
+  const list = [...new Set((Array.isArray(folders) ? folders : []).map((f) => String(f ?? "").trim().replace(/^\/+|\/+$/g, "")))];
+  if (!list.length) throw new Error("Keine Ordner gewählt");
+  if (list.some((f) => !f || !resolveOutputFolder(f))) throw new Error("Ungültiger Ordner");
+  return removeFolders(list);
+}
+
+async function removeFolders(folders: string[]) {
+  // Unterordner eines ebenfalls gewählten Ordners nicht doppelt behandeln
+  const inside = (s: string, f: string) => !f || s === f || s.startsWith(f + "/");
+  const top = folders.filter((f) => !folders.some((o) => o !== f && inside(f, o)));
+  const dirs = top.map((f) => {
+    const dir = resolveOutputFolder(f);
+    if (!dir) throw new Error("Ungültiger Ordner");
+    return dir;
+  });
   const root = path.resolve(config.outputDir);
-  const files: FileRef[] = (await listMedia(dir)).map((m) => ({
-    filename: path.basename(m.abs),
-    subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/"),
-  }));
+  const files: FileRef[] = [];
+  for (const dir of dirs)
+    for (const m of await listMedia(dir))
+      files.push({ filename: path.basename(m.abs), subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/") });
   // Server-Modus: auch Dateien, die nur auf dem Pod liegen (noch nicht kopiert), ausblenden
   if (serverMode()) {
     try {
-      const inFolder = (s: string) => !folder || s === folder || s.startsWith(folder + "/");
-      const live = (await getHistory(2000)).flatMap((e) => e.files.filter((f) => f.type === "output" && inFolder(f.subfolder)));
+      const live = (await getHistory(2000)).flatMap((e) => e.files.filter((f) => f.type === "output" && top.some((t) => inside(f.subfolder, t))));
       await forgetMirroredMany(live.map((f) => ({ filename: f.filename, subfolder: f.subfolder })));
     } catch {
       // Pod nicht erreichbar – dann gibt es auch nichts Neues zu holen
     }
   }
   const result = await deleteFiles(files);
-  await pruneEmpty(dir, root);
-  return result;
+  for (const dir of dirs) await pruneEmpty(dir, root);
+  return { ...result, folders: top.length };
 }
