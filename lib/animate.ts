@@ -278,3 +278,24 @@ export function parseTemplatesText(text: string): { templates: Partial<AnimateTe
   if (templates.length) return { templates, error: null };
   return { templates, error: parsedAny ? "JSON gefunden, aber keine Vorlage darin (name/prompt fehlen)" : "Kein gültiges JSON gefunden – den ganzen Block von Grok kopieren" };
 }
+
+/**
+ * Welche Datei einer Civitai-/HF-Version gehört zu welcher gewünschten LoRA-Datei?
+ * Erst exakter Name (ohne Groß/Klein), sonst nach „high“/„low“ im Namen, bei nur einer
+ * Datei diese. Grok kennt die Dateinamen nicht immer genau – so passt es trotzdem.
+ */
+export function matchLoraFiles<F extends { filename: string }>(
+  wanted: { name: string; side: "high" | "low" }[],
+  files: F[],
+): { name: string; file: F | null }[] {
+  const lower = (s: string) => s.toLowerCase();
+  const loras = files.filter((f) => /\.(safetensors|pt|ckpt|bin)$/i.test(f.filename));
+  return wanted.map(({ name, side }) => {
+    const exact = loras.find((f) => lower(f.filename) === lower(name));
+    if (exact) return { name, file: exact };
+    const bySide = loras.filter((f) => new RegExp(side, "i").test(f.filename) && !new RegExp(side === "high" ? "low" : "high", "i").test(f.filename));
+    if (bySide.length === 1) return { name, file: bySide[0] };
+    if (loras.length === 1) return { name, file: loras[0] };
+    return { name, file: null };
+  });
+}

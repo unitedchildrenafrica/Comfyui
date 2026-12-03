@@ -17,14 +17,16 @@ import {
   type WanLora,
   animateSize,
   defaultAnimateSettings,
+  activeWanLoras,
   isBaseWanLora,
+  matchLoraFiles,
   pairedLora,
   parseTemplatesText,
 } from "@/lib/animate";
 import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import type { JobRecord } from "@/lib/types";
 import type { AnimateStatus } from "@/lib/server/animate";
-import type { DownloadJob } from "@/lib/server/downloads";
+import type { DownloadJob, Resolved } from "@/lib/server/downloads";
 
 const STORAGE_KEY = "pf.animate.v1";
 const gb = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
@@ -55,6 +57,10 @@ export function AnimateForm() {
   const [templates, setTemplates] = useState<AnimateTemplate[]>([]);
   const [downloads, setDownloads] = useState<DownloadJob[]>([]);
   const [dlErrors, setDlErrors] = useState<string[]>([]);
+  /** LoRA-Dateien, deren Download hier gestartet wurde (Fortschritt anzeigen) */
+  const [loraDl, setLoraDl] = useState<string[]>([]);
+  const [loraMsg, setLoraMsg] = useState<string[]>([]);
+  const [loraBusy, setLoraBusy] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -135,7 +141,8 @@ export function AnimateForm() {
   // --- Modelle bei Bedarf laden -------------------------------------------------------
   const wanNames = new Set(WAN_FILES.map((f) => f.filename));
   const ourDownloads = downloads.filter((d) => wanNames.has(d.filename));
-  const downloading = ourDownloads.some((d) => d.status === "running");
+  const loraDownloads = downloads.filter((d) => loraDl.includes(d.filename));
+  const downloading = [...ourDownloads, ...loraDownloads].some((d) => d.status === "running");
   const missingFiles = status?.missingFiles ?? [];
 
   const pollDownloads = useCallback(async () => {
@@ -144,11 +151,11 @@ export function AnimateForm() {
     } catch {}
   }, []);
   useEffect(() => {
-    if (!missingFiles.length) return;
+    if (!missingFiles.length && !loraDl.length) return;
     pollDownloads();
     const t = setInterval(pollDownloads, 3000);
     return () => clearInterval(t);
-  }, [missingFiles.length, pollDownloads]);
+  }, [missingFiles.length, loraDl.length, pollDownloads]);
   // Sobald alle Downloads durch sind, den Pod neu fragen
   const wasDownloading = useRef(false);
   useEffect(() => {
@@ -239,7 +246,79 @@ export function AnimateForm() {
     if (first) applyTemplate(first);
     setPasteText("");
     setTplMsg(`${parsed.length === 1 ? `Vorlage „${first?.name}“` : `${parsed.length} Vorlagen`} übernommen.`);
+    // LoRAs der neuen Vorlagen gleich auf den Pod laden
+    if (status) await loadMissingLoras(parsed.flatMap((t) => t.loras ?? []), list);
   };
+
+  /**
+   * Fehlende LoRAs über ihren Link (von Grok) auf den Video-Pod laden. Heißt die Datei auf Civitai
+   * anders als angegeben, wird der echte Name in Formular und Vorlagen eingetragen.
+   */
+  const loadMissingLoras = async (loras: WanLora[], list: AnimateTemplate[] = templates) => {
+    const have = new Set(status?.loras ?? []);
+    const byUrl = new Map<string, { name: string; side: "high" | "low" }[]>();
+    const noUrl = new Set<string>();
+    for (const l of activeWanLoras(loras))
+      for (const side of ["high", "low"] as const) {
+        const name = l[side];
+        if (!name || have.has(name)) continue;
+        if (!l.url) noUrl.add(name);
+        else if (!byUrl.get(l.url)?.some((w) => w.name === name)) byUrl.set(l.url, [...(byUrl.get(l.url) ?? []), { name, side }]);
+      }
+    if (!byUrl.size && !noUrl.size) return setLoraMsg(["Alle LoRAs sind schon auf dem Pod."]);
+    setLoraBusy(true);
+    const msgs: string[] = [];
+    const items: { url: string; type: "lora"; filename: string; sizeBytes: number | null; title: string; use: "video" }[] = [];
+    const rename: Record<string, string> = {};
+    for (const [url, wanted] of byUrl) {
+      try {
+        const r = await api<Resolved>("/api/models/resolve", { method: "POST", json: { url } });
+        for (const { name, file } of matchLoraFiles(wanted, r.files)) {
+          if (!file) {
+            msgs.push(`${name}: unter dem Link keine passende Datei gefunden – über „Modelle laden“ von Hand wählen`);
+            continue;
+          }
+          if (file.filename !== name) rename[name] = file.filename;
+          if (!have.has(file.filename) && !items.some((i) => i.filename === file.filename))
+            items.push({ url: file.url, type: "lora", filename: file.filename, sizeBytes: file.sizeBytes, title: r.title, use: "video" });
+        }
+      } catch (err) {
+        msgs.push(`${wanted.map((w) => w.name).join(", ")}: ${(err as Error).message}`);
+      }
+    }
+    if (items.length) {
+      try {
+        const r = await api<{ errors?: string[] }>("/api/models/downloads", { method: "POST", json: { items } });
+        msgs.push(...(r.errors ?? []).filter((e) => !/gibt es schon|Läuft schon/.test(e)));
+        setLoraDl((cur) => [...new Set([...cur, ...items.map((i) => i.filename)])]);
+        msgs.unshift(`${items.length} LoRA-Datei${items.length === 1 ? " wird" : "en werden"} auf den Pod geladen …`);
+        await pollDownloads();
+      } catch (err) {
+        msgs.push((err as Error).message);
+      }
+    }
+    if (noUrl.size) msgs.push(`Ohne Link (bitte über „Modelle laden“ holen): ${[...noUrl].join(", ")}`);
+    if (Object.keys(rename).length) {
+      const fix = (ls: WanLora[]) => ls.map((l) => ({ ...l, high: rename[l.high] ?? l.high, low: rename[l.low] ?? l.low }));
+      setS((x) => ({ ...x, loras: fix(x.loras) }));
+      let next = list;
+      for (const t of list) {
+        if (!t.loras.some((l) => rename[l.high] || rename[l.low])) continue;
+        try {
+          next = (await api<{ templates: AnimateTemplate[] }>("/api/animate/templates", { method: "PUT", json: { template: { ...t, loras: fix(t.loras) } } })).templates;
+        } catch {}
+      }
+      setTemplates(next);
+      msgs.push(`Dateinamen korrigiert: ${Object.entries(rename).map(([a, b]) => `${a} → ${b}`).join(", ")}`);
+    }
+    setLoraMsg(msgs);
+    setLoraBusy(false);
+  };
+  const missingTemplateLoras = [
+    ...new Set(
+      templates.flatMap((t) => activeWanLoras(t.loras).flatMap((l) => [l.high, l.low])).filter((n) => n && status && !status.loras.includes(n)),
+    ),
+  ];
 
   const changed =
     !!current &&
@@ -394,6 +473,11 @@ export function AnimateForm() {
           </button>
         </details>
         {tplMsg && <p className="text-xs text-muted">{tplMsg}</p>}
+        {missingTemplateLoras.length > 0 && (
+          <button type="button" className="btn btn-ghost w-full" disabled={loraBusy} onClick={() => loadMissingLoras(templates.flatMap((t) => t.loras))}>
+            {loraBusy ? "Suche Dateien …" : `⬇ Fehlende LoRAs aller Vorlagen laden (${missingTemplateLoras.length})`}
+          </button>
+        )}
       </Section>
 
       <Section title="Bewegung" defaultOpen>
@@ -402,6 +486,26 @@ export function AnimateForm() {
         </Field>
         <div className="space-y-3">
           <p className="text-sm font-medium text-soft">Motion-LoRAs</p>
+          {(loraMsg.length > 0 || loraDownloads.length > 0) && (
+            <div className="space-y-2 rounded-xl border border-line p-3 text-xs">
+              {loraMsg.map((m, i) => (
+                <p key={i} className={/^\d+ LoRA|^Alle|korrigiert/.test(m) ? "text-muted" : "text-amber-200"}>
+                  {m}
+                </p>
+              ))}
+              {loraDownloads.map((d) => (
+                <div key={d.id} className="space-y-1">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 truncate">{d.filename}</span>
+                    <span className="shrink-0 text-muted">
+                      {d.status === "running" ? `${gb(d.received)}${d.total ? ` / ${gb(d.total)}` : ""} · ${(d.speed / 1e6).toFixed(0)} MB/s` : d.status === "done" ? "fertig" : d.error ?? d.status}
+                    </span>
+                  </div>
+                  {d.status === "running" && <ProgressBar value={d.received} max={d.total ?? 0} />}
+                </div>
+              ))}
+            </div>
+          )}
           {s.loras.map((l, i) => (
             <div key={i} className="space-y-2 rounded-xl border border-line p-3">
               <Field label="High-Noise">
@@ -416,11 +520,17 @@ export function AnimateForm() {
               </Field>
               {status && [l.high, l.low].some((n) => n && !allLoras.includes(n)) && (
                 <WarnBox>
-                  Nicht auf dem Pod: {[l.high, l.low].filter((n) => n && !allLoras.includes(n)).join(", ")}.{" "}
-                  <Link href={l.url ? `/modelle?url=${encodeURIComponent(l.url)}` : "/modelle"} className="underline">
-                    {l.url ? "Über den Link laden" : "Über „Modelle laden“ holen"}
-                  </Link>
-                  , danach ↻ oben bzw. Seite neu laden.
+                  Nicht auf dem Pod: {[l.high, l.low].filter((n) => n && !allLoras.includes(n)).join(", ")}.
+                  <span className="mt-2 flex flex-wrap items-center gap-3">
+                    {l.url && (
+                      <button type="button" className="rounded-lg border border-amber-300/50 px-2.5 py-1" disabled={loraBusy} onClick={() => loadMissingLoras([l])}>
+                        {loraBusy ? "…" : "⬇ Jetzt laden"}
+                      </button>
+                    )}
+                    <Link href={l.url ? `/modelle?url=${encodeURIComponent(l.url)}` : "/modelle"} className="underline">
+                      {l.url ? "von Hand über „Modelle laden“" : "Über „Modelle laden“ holen"}
+                    </Link>
+                  </span>
                 </WarnBox>
               )}
               <Field label="Stärke">

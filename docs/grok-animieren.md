@@ -11,7 +11,7 @@ Grok schreibt die Vorlagen (Bewegungs-Prompt, Dauer, Hinweis) und sucht passende
    - „Such mir eine Wan-2.2-LoRA für Haare im Wind und bau eine Vorlage dazu.“
 3. Grok antwortet mit kurzen Notizen und einem JSON-Block. **Die ganze Antwort kopieren** (Text drumherum stört nicht).
 4. In der App: **Video → 🎞️ Bild animieren → Vorlage → „📋 Vorlage einfügen“**. Gleicher Name = bestehende Vorlage wird überschrieben, sonst kommt eine neue dazu.
-5. Steht bei einer LoRA „Nicht auf dem Pod“: auf **„Über den Link laden“** tippen. Die Modelle-Seite öffnet sich mit dem Civitai-Link, **Link prüfen**, **beide Dateien** (High + Low) als **Video-LoRA** laden, danach auf der Animieren-Seite ↻ tippen.
+5. Die LoRAs mit Link lädt die App **beim Einfügen automatisch** auf den Video-Pod (Fortschritt unter „Motion-LoRAs“). Stimmt Groks Dateiname nicht genau, nimmt sie die passende High-/Low-Datei vom Link und trägt den echten Namen ein. Für ältere Vorlagen gibt es den Knopf **„⬇ Fehlende LoRAs aller Vorlagen laden“**, auf einem neuen Pod einfach den antippen.
 
 Tipp: Wenn ein Ergebnis nicht passt, schreib Grok, was falsch war („zu wenig Bewegung“, „Kamera wackelt“, „Gesicht verzieht sich“). Grok passt dann Prompt oder LoRA-Stärke an und schickt die Vorlage mit **gleichem Namen** neu, dann wird sie beim Einfügen überschrieben.
 
@@ -56,6 +56,7 @@ WIE DU LORAS SUCHST
 - Gibt es nur eine Datei (z. B. Wan-2.1-LoRA): bei "low" eintragen, "high" leer lassen,
   Stärke 0.7–1.0.
 - Dateinamen NIE erfinden. Wenn du sie nicht sicher sehen kannst, schreib das in die Notizen.
+- "url" ist Pflicht: Ohne Link kann die App die LoRA nicht selbst laden.
 - Höchstens 2 Motion-LoRAs pro Vorlage. Lightning-LoRAs NICHT eintragen (sind fest eingebaut).
 
 ANTWORTFORMAT

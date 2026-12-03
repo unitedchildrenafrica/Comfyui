@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildWorkflow } from "@/lib/builders/wan";
 import { isRef, validateWorkflow, type ApiWorkflow } from "@/lib/builders/common";
-import { animateFrames, animateSize, defaultAnimateSettings, gifSize, pairedLora, parseTemplatesText, stepSplit, type AnimateSettings } from "@/lib/animate";
+import { animateFrames, animateSize, defaultAnimateSettings, gifSize, matchLoraFiles, pairedLora, parseTemplatesText, stepSplit, type AnimateSettings } from "@/lib/animate";
 
 function refsOk(wf: ApiWorkflow) {
   expect(validateWorkflow(wf)).toEqual([]);
@@ -137,5 +137,26 @@ describe("Vorlagen einfügen", () => {
   it("meldet kaputtes JSON", () => {
     expect(parseTemplatesText("kein json").error).toBeTruthy();
     expect(parseTemplatesText('{"foo":1}').error).toMatch(/keine Vorlage/);
+  });
+});
+
+describe("LoRA-Dateien zuordnen", () => {
+  const files = [{ filename: "bounce_HighNoise-000005.safetensors" }, { filename: "bounce_LowNoise-000005.safetensors" }];
+  it("exakter Name", () => {
+    expect(matchLoraFiles([{ name: "BOUNCE_LowNoise-000005.safetensors", side: "low" }], files)[0].file?.filename).toBe("bounce_LowNoise-000005.safetensors");
+  });
+  it("falscher Name → nach High/Low", () => {
+    const r = matchLoraFiles(
+      [
+        { name: "bounce_test_HighNoise-000005.safetensors", side: "high" },
+        { name: "bounce_test_LowNoise-000005.safetensors", side: "low" },
+      ],
+      files,
+    );
+    expect(r.map((x) => x.file?.filename)).toEqual(["bounce_HighNoise-000005.safetensors", "bounce_LowNoise-000005.safetensors"]);
+  });
+  it("nur eine Datei → diese, mehrere unklare → null", () => {
+    expect(matchLoraFiles([{ name: "x.safetensors", side: "low" }], [{ filename: "solo.safetensors" }])[0].file?.filename).toBe("solo.safetensors");
+    expect(matchLoraFiles([{ name: "x.safetensors", side: "low" }], [{ filename: "a.safetensors" }, { filename: "b.safetensors" }])[0].file).toBeNull();
   });
 });
