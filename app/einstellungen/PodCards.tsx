@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api, type ApiError } from "@/lib/client";
+import { type AutoDelete, autoDeleteText } from "@/lib/podRoles";
 
 export interface PodView {
   id: string;
@@ -12,6 +13,7 @@ export interface PodView {
   roles: ("bild" | "video")[];
   registeredAt: number;
   lastSeen: number;
+  autoDelete: AutoDelete | null;
   live: { connected: boolean; error: string | null };
 }
 
@@ -85,6 +87,7 @@ function PodCard({ pod, onChange }: { pod: PodView; onChange: (r: PodsResponse) 
         {KIND_LABEL[pod.kind]} · angemeldet {new Date(pod.registeredAt).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" })} · zuletzt{" "}
         {new Date(pod.lastSeen).toLocaleTimeString("de-DE")}
       </p>
+      {pod.online && pod.autoDelete && <AutoDeleteLine a={pod.autoDelete} />}
       {pod.online && (
         <p className={`text-xs ${pod.live.connected ? "text-emerald-400" : "text-amber-300"}`}>
           Live-Fortschritt: {pod.live.connected ? "verbunden" : "getrennt"}
@@ -135,6 +138,17 @@ function PodCard({ pod, onChange }: { pod: PodView; onChange: (r: PodsResponse) 
       </div>
     </div>
   );
+}
+
+/** „Wird in 2 h 41 min automatisch gelöscht …“ – zählt jede Minute weiter */
+function AutoDeleteLine({ a }: { a: AutoDelete }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  const soon = a.enabled && a.at !== null && a.at - now < 30 * 60_000;
+  return <p className={`text-xs ${soon ? "text-amber-300" : "text-muted"}`}>🗑 {autoDeleteText(a, now)}</p>;
 }
 
 /** Server-Modus: alle angemeldeten Pods mit Rolle (Bilder/Videos) und Status */

@@ -189,6 +189,15 @@ Logs auf dem Server: `journalctl -u pod-frontend -f`. Auf dem Pod: `/workspace/l
 
 ---
 
+### Auto-Löschen: Pod löscht sich nach 3 h ohne Job
+
+Auf jedem Vast-Pod läuft `pod/idle-watch.mjs` (startet mit `start-frontend.sh`, Log: `/workspace/logs/idle-watch.log`). Hat der Pod **3 Stunden lang nichts generiert**, zerstört er sich selbst über die Vast-API und kostet danach nichts mehr. Die Bilder und Videos liegen dann längst auf dem Server.
+
+- „Nichts generiert“: ComfyUI-Warteschlange leer, kein Job fertig geworden, kein `setup.sh` und kein Modell-Download der App läuft. Jeder neue Job setzt die Uhr zurück. Ein frischer Pod, der nie benutzt wird, wird 3 h nach dem Start gelöscht.
+- 15 Minuten vorher kommt eine Warnung per Discord (falls `DISCORD_WEBHOOK_URL` gesetzt ist). Unter **Setup → Pods** steht, wann gelöscht wird. Etwas generieren, dann bleibt der Pod an.
+- Genutzt wird der eingeschränkte Schlüssel, den Vast in jeden Pod legt (`CONTAINER_ID`, `CONTAINER_API_KEY`). Er darf nur diesen einen Pod starten, stoppen oder löschen. Auf RunPod passiert nichts.
+- Andere Zeit: `IDLE_DELETE_HOURS=5` im Pod-Template. Aus: `IDLE_DELETE_HOURS=0`.
+
 ## Release / Deployment
 
 Jeder Push auf `main` startet `.github/workflows/release.yml`: Typecheck, Tests, `next build` (standalone) → `pod-frontend.tar.gz` im Release **`latest`** (wird jedes Mal ersetzt). Manuell starten geht über **Actions → Release → Run workflow**. Auf dem Pod wird nichts gebaut.

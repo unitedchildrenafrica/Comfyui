@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { clearNodeInfoCache } from "@/lib/server/comfy";
-import { cleanPodId, toKind } from "@/lib/podRoles";
+import { cleanAutoDelete, cleanPodId, toKind } from "@/lib/podRoles";
 import { podSecret, registerPod, serverMode } from "@/lib/server/podLink";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +14,7 @@ function safeEqual(a: string, b: string) {
 
 /**
  * Der GPU-Pod meldet sich hier an (und danach jede Minute als Lebenszeichen).
- * POST { url, gpu, id?, kind? } mit Header x-pod-secret. Ohne Login, aber nur mit dem Geheimnis.
+ * POST { url, gpu, id?, kind?, idle? } mit Header x-pod-secret. Ohne Login, aber nur mit dem Geheimnis.
  * id = stabile Kennung des Pods (mehrere Pods gleichzeitig), kind = Setup „bilder“ | „video“ | „alles“.
  * Alte Pods schicken beides nicht – sie zählen als ein Pod „alles“.
  */
@@ -23,7 +23,7 @@ export async function POST(req: NextRequest) {
   if (!podSecret() || !safeEqual(req.headers.get("x-pod-secret") ?? "", podSecret())) {
     return Response.json({ error: "Falsches Pod-Geheimnis" }, { status: 401 });
   }
-  const body = (await req.json().catch(() => ({}))) as { url?: string; gpu?: string; id?: unknown; kind?: unknown };
+  const body = (await req.json().catch(() => ({}))) as { url?: string; gpu?: string; id?: unknown; kind?: unknown; idle?: unknown };
   const url = body.url;
   if (!url || !/^https?:\/\/[^\s/]+/.test(url)) return Response.json({ error: "url fehlt" }, { status: 400 });
   const { changed, pod } = await registerPod({
@@ -31,6 +31,8 @@ export async function POST(req: NextRequest) {
     url: url.replace(/\/$/, ""),
     gpu: typeof body.gpu === "string" ? body.gpu.slice(0, 120) : undefined,
     kind: toKind(body.kind),
+    // idle = Auto-Löschen-Stand des Pods (pod/idle-watch.mjs)
+    autoDelete: cleanAutoDelete(body.idle),
   });
   if (changed) clearNodeInfoCache();
   return Response.json({ ok: true, changed, id: pod.id });

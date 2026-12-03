@@ -41,6 +41,7 @@ jobs:
           cp -r public $OUT/public
           # Gateway für den Server-Modus (läuft auf dem Pod neben der App)
           cp pod/pod-gateway.mjs $OUT/pod-gateway.mjs
+          cp pod/idle-watch.mjs $OUT/idle-watch.mjs
           tar -czf pod-frontend.tar.gz -C $OUT .
           ls -lh pod-frontend.tar.gz
 

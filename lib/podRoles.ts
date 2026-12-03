@@ -16,6 +16,8 @@ export interface PodInfo {
   pin?: PodRole | null;
   registeredAt: number;
   lastSeen: number;
+  /** Auto-Löschen nach Stunden ohne Job (aus dem letzten Lebenszeichen) */
+  autoDelete?: AutoDelete | null;
 }
 
 /** Pod gilt als verbunden, wenn er sich in den letzten 3 Minuten gemeldet hat (Lebenszeichen jede Minute) */
@@ -61,4 +63,35 @@ export function assignRoles(pods: PodInfo[], now = Date.now()): { bild: string |
 /** Kennung aus der Anmeldung: nur harmlose Zeichen, sonst „legacy“ (alte Pods ohne Kennung) */
 export function cleanPodId(v: unknown): string {
   return typeof v === "string" && /^[\w.-]{1,64}$/.test(v) ? v : "legacy";
+}
+
+/** Auto-Löschen des Pods (pod/idle-watch.mjs), kommt mit jedem Lebenszeichen */
+export interface AutoDelete {
+  enabled: boolean;
+  /** wann gelöscht wird, wenn bis dahin kein Job kommt (ms) */
+  at: number | null;
+  limitMs: number | null;
+  reason?: string;
+}
+
+export function cleanAutoDelete(v: unknown): AutoDelete | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : null);
+  const out: AutoDelete = { enabled: o.enabled === true, at: num(o.deadline), limitMs: num(o.limitMs) };
+  if (typeof o.reason === "string" && o.reason) out.reason = o.reason.slice(0, 120);
+  return out;
+}
+
+const dur = (ms: number) => {
+  const m = Math.max(1, Math.ceil(ms / 60_000));
+  return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+};
+
+export function autoDeleteText(a: AutoDelete | null | undefined, now = Date.now()): string | null {
+  if (!a) return null;
+  if (!a.enabled) return `Auto-Löschen ist aus${a.reason ? ` (${a.reason})` : ""}.`;
+  if (!a.at) return "Auto-Löschen ist an.";
+  if (a.at <= now) return `Wird gerade automatisch gelöscht${a.limitMs ? ` (${dur(a.limitMs).replace(" 0 min", "")} ohne Job)` : ""}.`;
+  return `Wird in ${dur(a.at - now)} automatisch gelöscht, wenn bis dahin nichts generiert wird.`;
 }

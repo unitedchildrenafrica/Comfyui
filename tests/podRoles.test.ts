@@ -86,3 +86,23 @@ describe("Pod-Anmeldung", () => {
     delete process.env.SERVER_MODE;
   });
 });
+
+describe("Auto-Löschen im Lebenszeichen", async () => {
+  const { cleanAutoDelete, autoDeleteText } = await import("@/lib/podRoles");
+  it("übernimmt nur saubere Angaben", () => {
+    expect(cleanAutoDelete({ enabled: true, deadline: now + 3_600_000, limitMs: 10_800_000 })).toEqual({ enabled: true, at: now + 3_600_000, limitMs: 10_800_000 });
+    expect(cleanAutoDelete({ enabled: false, reason: "kein Vast-Schlüssel" })).toEqual({ enabled: false, at: null, limitMs: null, reason: "kein Vast-Schlüssel" });
+    expect(cleanAutoDelete(null)).toBeNull();
+    expect(cleanAutoDelete("x")).toBeNull();
+    expect(cleanAutoDelete({ enabled: true, deadline: "bald" })).toEqual({ enabled: true, at: null, limitMs: null });
+    expect(cleanAutoDelete({ enabled: false, reason: "x".repeat(500) })?.reason).toHaveLength(120);
+  });
+  it("Text für die Anzeige", () => {
+    expect(autoDeleteText({ enabled: true, at: now + (2 * 60 + 41) * 60_000, limitMs: 10_800_000 }, now)).toBe("Wird in 2 h 41 min automatisch gelöscht, wenn bis dahin nichts generiert wird.");
+    expect(autoDeleteText({ enabled: true, at: now + 9 * 60_000, limitMs: 10_800_000 }, now)).toBe("Wird in 9 min automatisch gelöscht, wenn bis dahin nichts generiert wird.");
+    expect(autoDeleteText({ enabled: true, at: now - 1000, limitMs: 10_800_000 }, now)).toBe("Wird gerade automatisch gelöscht (3 h ohne Job).");
+    expect(autoDeleteText({ enabled: false, at: null, limitMs: null }, now)).toBe("Auto-Löschen ist aus.");
+    expect(autoDeleteText({ enabled: false, at: null, limitMs: null, reason: "kein Vast-Schlüssel" }, now)).toBe("Auto-Löschen ist aus (kein Vast-Schlüssel).");
+    expect(autoDeleteText(null, now)).toBeNull();
+  });
+});
