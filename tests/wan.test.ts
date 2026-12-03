@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildWorkflow } from "@/lib/builders/wan";
 import { isRef, validateWorkflow, type ApiWorkflow } from "@/lib/builders/common";
 import { animateFrames, animateSize, defaultAnimateSettings, gifSize, matchLoraFiles, pairedLora, parseTemplatesText, stepSplit, type AnimateSettings } from "@/lib/animate";
+import { loraSearchQueries, sameFile } from "@/lib/loraSearch";
 
 function refsOk(wf: ApiWorkflow) {
   expect(validateWorkflow(wf)).toEqual([]);
@@ -158,5 +159,19 @@ describe("LoRA-Dateien zuordnen", () => {
   it("nur eine Datei → diese, mehrere unklare → null", () => {
     expect(matchLoraFiles([{ name: "x.safetensors", side: "low" }], [{ filename: "solo.safetensors" }])[0].file?.filename).toBe("solo.safetensors");
     expect(matchLoraFiles([{ name: "x.safetensors", side: "low" }], [{ filename: "a.safetensors" }, { filename: "b.safetensors" }])[0].file).toBeNull();
+  });
+});
+
+describe("LoRA-Suche nach Dateinamen", () => {
+  it("leitet kurze Suchbegriffe ab", () => {
+    expect(loraSearchQueries("Bouncing_Breasts_Wan2.2_14B_I2V_HIGH_v1.0.safetensors")[0]).toBe("Bouncing Breasts");
+    expect(loraSearchQueries("slop_twerk_HighNoise_merged3_7_v2.safetensors")[0]).toBe("slop twerk");
+    expect(loraSearchQueries("2.2-I2V-Lo-SexyMove.safetensors")).toEqual(["SexyMove", "Sexy Move"]);
+    expect(loraSearchQueries("wan2.2_14B_i2v_ahegao_irl_high_noise.safetensors")).toEqual(["ahegao"]);
+    expect(loraSearchQueries("x.safetensors")).toEqual([]);
+  });
+  it("vergleicht Dateinamen ohne Groß/Klein", () => {
+    expect(sameFile("A_b.safetensors", "a_B.safetensors")).toBe(true);
+    expect(sameFile("a b.safetensors", "a_b.safetensors")).toBe(true);
   });
 });

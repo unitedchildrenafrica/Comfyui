@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAria2Progress } from "@/lib/server/downloads";
+import { aria2ErrorText, parseAria2Progress } from "@/lib/server/downloads";
 
 describe("aria2-Fortschritt", () => {
   it("liest die letzte Zeile der Zusammenfassung", () => {
@@ -12,5 +12,16 @@ describe("aria2-Fortschritt", () => {
   it("Anfang ohne Gesamtgröße und ohne DL", () => {
     expect(parseAria2Progress("[#abc 0B/0B CN:1]")).toEqual({ received: 0, total: null, speed: 0 });
     expect(parseAria2Progress("nichts")).toBeNull();
+  });
+});
+
+describe("aria2-Fehlertext", () => {
+  it("nimmt den Fehlercode statt „see the log file“", () => {
+    const out = `12/03 19:28:03 [ERROR] CUID#7 - Download aborted. URI=https://x
+Exception: [AbstractCommand.cc:351] errorCode=24 URI=https://x
+  -> [HttpSkipResponseCommand.cc:215] errorCode=24 Authorization failed.
+If there are any errors, then see the log file. See '-l' option in help/man page for details.`;
+    expect(aria2ErrorText(24, out)).toMatch(/^Zugriff verweigert.*Authorization failed\.$/);
+    expect(aria2ErrorText(22, "nichts")).toMatch(/z\. B\. zu viele Anfragen/);
   });
 });

@@ -92,7 +92,7 @@ export async function probeDownload(rawUrl: string): Promise<{ filename: string 
   return { filename, sizeBytes };
 }
 
-async function civitaiApi<T>(host: string, pathName: string): Promise<T> {
+export async function civitaiApi<T>(host: string, pathName: string): Promise<T> {
   const headers: Record<string, string> = {};
   if (config.civitaiToken) headers.authorization = `Bearer ${config.civitaiToken}`;
   // civitai.red (NSFW) und civitai.com haben dieselbe API – bei Fehler die andere probieren
@@ -319,8 +319,58 @@ export function parseAria2Progress(text: string): { received: number; total: num
   return { received: toBytes(m[1], m[2]), total: total > 0 ? total : null, speed: m[5] ? toBytes(m[5], m[6]) : 0 };
 }
 
+const ARIA2_CODES: Record<string, string> = {
+  "3": "Datei nicht gefunden (404)",
+  "24": "Zugriff verweigert – Token fehlt/ungültig oder Modell braucht Login",
+  "22": "Server antwortet unerwartet (z. B. zu viele Anfragen)",
+  "19": "Name des Servers nicht auflösbar",
+  "6": "Netzwerkfehler",
+  "29": "Server überlastet oder vorübergehend nicht erreichbar",
+};
+
+/** Lesbare Fehlermeldung aus der aria2-Ausgabe (statt „see the log file“). */
+export function aria2ErrorText(code: number | null, output: string): string {
+  const codes = [...output.matchAll(/errorCode=(\d+)/g)].map((m) => m[1]);
+  const c = codes.at(-1) ?? String(code ?? "");
+  const detail = [...output.matchAll(/->\s*\[[^\]]*\]\s*errorCode=\d+\s*(.+)/g)].at(-1)?.[1]?.trim();
+  const status = output.match(/status=(\d{3})/g)?.at(-1)?.slice(7);
+  const parts = [ARIA2_CODES[c] ?? `aria2 Fehler ${c}`];
+  if (status) parts.push(`HTTP ${status}`);
+  if (detail && !parts.some((p) => p.includes(detail))) parts.push(detail.slice(0, 120));
+  return parts.join(" – ");
+}
+
+class AuthError extends Error {}
+
+/**
+ * Civitai leitet auf einen signierten Speicher-Link um. Den einmal selbst holen und aria2 direkt
+ * dorthin schicken: Sonst stellen 16 Verbindungen je Datei 16 Anfragen an Civitai, und bei mehreren
+ * Dateien antwortet Civitai mit 429 (bei aria2 „Fehler 22“).
+ */
+async function storageUrl(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<string> {
+  if (!/^https:\/\/([^/]+\.)?civitai\.(com|red|green)\//i.test(url)) return url;
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+    await res.body?.cancel().catch(() => {});
+    const loc = res.headers.get("location");
+    if (res.status >= 300 && res.status < 400 && loc) return new URL(loc, url).toString();
+    if (res.status === 401 || res.status === 403)
+      throw new AuthError(`Civitai verweigert den Download (HTTP ${res.status}) – CIVITAI_TOKEN fehlt/ungültig oder Modell braucht Login`);
+    if (res.status === 404) throw new AuthError("Civitai: Datei/Version nicht gefunden (404)");
+    if (res.status === 429 && attempt < 5) {
+      await new Promise((r) => setTimeout(r, 5000 * attempt));
+      continue;
+    }
+    if (res.ok) return url;
+    throw new Error(`Civitai antwortet mit HTTP ${res.status}`);
+  }
+}
+
 async function viaAria2(job: DownloadJob, rawUrl: string, part: string, signal: AbortSignal) {
-  const { url, headers } = authedUrl(rawUrl);
+  const authed = authedUrl(rawUrl);
+  const url = await storageUrl(authed.url, authed.headers, signal);
+  // Signierte Speicher-Links vertragen keinen zusätzlichen Authorization-Header
+  const headers = url === authed.url ? authed.headers : {};
   const args = [
     "-x16", "-s16", "-k1M", "-c",
     "--auto-file-renaming=false", "--allow-overwrite=true", "--file-allocation=none",
@@ -333,8 +383,11 @@ async function viaAria2(job: DownloadJob, rawUrl: string, part: string, signal: 
   await new Promise<void>((resolve, reject) => {
     const child = spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] });
     let tail = "";
+    let errors = "";
     const onData = (buf: Buffer) => {
-      tail = (tail + buf.toString()).slice(-4000);
+      const text = buf.toString();
+      tail = (tail + text).slice(-4000);
+      if (/errorCode|status=/.test(text)) errors = (errors + text).slice(-4000);
       const p = parseAria2Progress(tail);
       if (p) {
         job.received = p.received;
@@ -350,14 +403,42 @@ async function viaAria2(job: DownloadJob, rawUrl: string, part: string, signal: 
     child.on("exit", (code) => {
       signal.removeEventListener("abort", kill);
       if (signal.aborted) return reject(new Error("abgebrochen"));
-      if (code === 0) return resolve();
-      const msg = tail.split("\n").map((l) => l.trim()).filter((l) => /error|errorCode|status=/i.test(l)).at(-1);
-      reject(new Error(`aria2 Fehler ${code}${msg ? `: ${msg.slice(0, 200)}` : ""}`));
+      const out = errors || tail;
+      // aria2 beendet sich bei manchen Fehlern mit 0 – dann zählt die Ausgabe
+      if (code === 0 && !/errorCode=/.test(out)) return resolve();
+      const err = aria2ErrorText(code, out);
+      reject(/errorCode=24\b/.test(out) ? new AuthError(err) : new Error(err));
     });
   });
   const size = await fs.stat(part).then((st) => st.size, () => 0);
   job.received = size;
   job.total ??= size;
+}
+
+// Nicht zu viele Downloads gleichzeitig (Civitai drosselt sonst, und die Leitung teilt sich ohnehin)
+const MAX_PARALLEL = 3;
+let active = 0;
+const waiting: (() => void)[] = [];
+async function slot(signal: AbortSignal): Promise<() => void> {
+  if (active >= MAX_PARALLEL)
+    await new Promise<void>((resolve, reject) => {
+      const go = () => {
+        signal.removeEventListener("abort", stop);
+        resolve();
+      };
+      const stop = () => {
+        const i = waiting.indexOf(go);
+        if (i >= 0) waiting.splice(i, 1);
+        reject(new Error("abgebrochen"));
+      };
+      waiting.push(go);
+      signal.addEventListener("abort", stop, { once: true });
+    });
+  active++;
+  return () => {
+    active--;
+    waiting.shift()?.();
+  };
 }
 
 class StallError extends Error {}
@@ -437,9 +518,25 @@ async function viaFetch(job: DownloadJob, rawUrl: string, part: string, signal: 
 
 async function run(job: DownloadJob, rawUrl: string, dest: string, signal: AbortSignal) {
   const part = `${dest}.part`;
+  let release: (() => void) | null = null;
   try {
-    if (await hasAria2()) await viaAria2(job, rawUrl, part, signal);
-    else await viaFetch(job, rawUrl, part, signal);
+    release = await slot(signal);
+    if (await hasAria2()) {
+      try {
+        await viaAria2(job, rawUrl, part, signal);
+      } catch (err) {
+        if (signal.aborted || err instanceof AuthError) throw err;
+        // aria2 gescheitert → einmal mit einer einzelnen Verbindung neu (aria2-Teildatei ist lückenhaft)
+        await fs.rm(part, { force: true });
+        await fs.rm(`${part}.aria2`, { force: true });
+        job.received = 0;
+        try {
+          await viaFetch(job, rawUrl, part, signal);
+        } catch (err2) {
+          throw new Error(`${(err as Error).message}; zweiter Versuch: ${(err2 as Error).message}`);
+        }
+      }
+    } else await viaFetch(job, rawUrl, part, signal);
     if (job.total && job.received < job.total) throw new Error("Download unvollständig – nochmal starten (setzt fort)");
     // Fehlerseite statt Modell?
     if (job.received < 100_000) {
@@ -459,6 +556,7 @@ async function run(job: DownloadJob, rawUrl: string, dest: string, signal: Abort
       job.error = err instanceof Error ? err.message : String(err);
     }
   } finally {
+    release?.();
     job.speed = 0;
     job.finishedAt = Date.now();
   }
