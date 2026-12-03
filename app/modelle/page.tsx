@@ -244,6 +244,12 @@ export default function ModelsPage() {
     loadDownloads();
   }, [loadDownloads]);
 
+  // Link aus einer anderen Seite (z. B. LoRA einer Animieren-Vorlage) vorausfüllen
+  useEffect(() => {
+    const u = new URLSearchParams(window.location.search).get("url");
+    if (u) setUrl(u);
+  }, []);
+
   // Während etwas läuft, jede Sekunde den Fortschritt holen
   const running = downloads.some((d) => d.status === "running");
   useEffect(() => {

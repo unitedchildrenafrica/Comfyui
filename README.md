@@ -159,6 +159,7 @@ Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie b
 - **Modelle bei Bedarf:** Wan 2.2 I2V 14B (fp8, High- und Low-Noise), umt5-Text-Encoder, VAE und die 4-Step-Lightning-LoRAs (zusammen etwa 38 GB) liegen nicht im Setup. Fehlen sie auf dem Video-Pod, zeigt die Seite **⬇ Modelle laden** an. Geladen wird über den normalen Modell-Download, einmal pro Pod (Liste in `lib/animate.ts`).
 - **Vorlagen** liegen in `DATA_DIR/animate-templates.json`: Name, Hinweis, wozu das Bild passen sollte, Bewegungs-Prompt, Motion-LoRAs (je High- und Low-Datei plus Stärke) und Dauer. Zwei leere Vorlagen sind vorbereitet, Prompt und LoRAs trägst du selbst ein und speicherst sie mit „In … speichern“.
 - **Motion-LoRAs** für Wan 2.2 bestehen meist aus zwei Dateien. Wählst du die High-Datei, sucht die App die passende Low-Datei selbst heraus. Laden lassen sie sich über „Modelle laden“ als Video-LoRA.
+- **Vorlagen mit Grok:** Anleitung zum Kopieren in [`docs/grok-animieren.md`](docs/grok-animieren.md). Grok liefert einen JSON-Block, den „📋 Vorlage einfügen“ übernimmt. LoRAs mit Link, die auf dem Pod fehlen, lassen sich mit einem Tipp über die Modelle-Seite nachladen.
 - Workflow: `workflows/WAN22_I2V.json`, Builder: `lib/builders/wan.ts`. Gerechnet wird auf dem Video-Pod; der braucht VideoHelperSuite (Setup „video“ oder „alles“).
 
 ### 7. Server-Modus: App dauerhaft auf eigenem Server (z. B. one.com)

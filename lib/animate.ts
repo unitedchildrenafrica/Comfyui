@@ -96,6 +96,8 @@ export interface WanLora {
   low: string;
   strength: number;
   enabled: boolean;
+  /** Civitai-/Hugging-Face-Seite der LoRA – zum Nachladen, wenn sie auf dem Pod fehlt */
+  url?: string;
 }
 
 export interface AnimateTemplate {
@@ -217,4 +219,62 @@ export function builtinAnimateTemplates(): AnimateTemplate[] {
     { id: "kniend", name: "Kniend, Beine gespreizt", hint: "Bild: kniend, frontal, Beine gespreizt", prompt: "", loras: [], seconds: 5 },
     { id: "hinten", name: "Stehend von hinten", hint: "Bild: stehend, Ansicht von hinten", prompt: "", loras: [], seconds: 5 },
   ];
+}
+
+/** nur http(s)-Links übernehmen */
+export function cleanUrl(v: unknown): string | undefined {
+  if (typeof v !== "string") return undefined;
+  try {
+    const u = new URL(v.trim());
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Vorlagen aus eingefügtem Text lesen (z. B. Antwort von Grok): ein JSON-Objekt, eine Liste oder
+ * { templates: [...] }, auch in ```json … ```-Blöcken oder mit Text drumherum.
+ */
+export function parseTemplatesText(text: string): { templates: Partial<AnimateTemplate>[]; error: string | null } {
+  const candidates: string[] = [];
+  for (const m of text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) candidates.push(m[1]);
+  const first = text.search(/[[{]/);
+  if (first >= 0) candidates.push(text.slice(first, Math.max(text.lastIndexOf("}"), text.lastIndexOf("]")) + 1));
+  const templates: Partial<AnimateTemplate>[] = [];
+  let parsedAny = false;
+  for (const c of candidates) {
+    let data: unknown;
+    try {
+      data = JSON.parse(c.trim());
+    } catch {
+      continue;
+    }
+    parsedAny = true;
+    const list = Array.isArray(data) ? data : data && typeof data === "object" && Array.isArray((data as { templates?: unknown }).templates) ? (data as { templates: unknown[] }).templates : [data];
+    for (const raw of list) {
+      if (!raw || typeof raw !== "object") continue;
+      const t = raw as Record<string, unknown>;
+      if (typeof t.name !== "string" && typeof t.prompt !== "string") continue;
+      const loras = (Array.isArray(t.loras) ? t.loras : []).flatMap((l): WanLora[] => {
+        if (!l || typeof l !== "object") return [];
+        const x = l as Record<string, unknown>;
+        const high = typeof x.high === "string" ? x.high.trim() : "";
+        const low = typeof x.low === "string" ? x.low.trim() : "";
+        if (!high && !low) return [];
+        const strength = Number(x.strength);
+        return [{ high, low, strength: Number.isFinite(strength) ? strength : 1, enabled: true, url: cleanUrl(x.url) }];
+      });
+      templates.push({
+        name: typeof t.name === "string" ? t.name : undefined,
+        hint: typeof t.hint === "string" ? t.hint : "",
+        prompt: typeof t.prompt === "string" ? t.prompt : "",
+        seconds: Number(t.seconds) || 5,
+        loras,
+      });
+    }
+    if (templates.length) break;
+  }
+  if (templates.length) return { templates, error: null };
+  return { templates, error: parsedAny ? "JSON gefunden, aber keine Vorlage darin (name/prompt fehlen)" : "Kein gültiges JSON gefunden – den ganzen Block von Grok kopieren" };
 }

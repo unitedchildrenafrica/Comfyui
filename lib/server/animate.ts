@@ -8,6 +8,7 @@ import {
   WAN_FILES,
   WAN_REQUIRED_NODES,
   activeWanLoras,
+  cleanUrl,
   safeAnimateName,
 } from "../animate";
 import { buildWorkflow } from "../builders/wan";
@@ -55,6 +56,7 @@ function cleanSettings(s: AnimateSettings): AnimateSettings {
       low: String(l.low ?? ""),
       strength: num(l.strength, 0, 2, 1),
       enabled: l.enabled !== false,
+      url: cleanUrl(l.url),
     })),
     gif: s.gif !== false,
     name: safeAnimateName(s.name ?? ""),

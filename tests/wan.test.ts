@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildWorkflow } from "@/lib/builders/wan";
 import { isRef, validateWorkflow, type ApiWorkflow } from "@/lib/builders/common";
-import { animateFrames, animateSize, defaultAnimateSettings, gifSize, pairedLora, stepSplit, type AnimateSettings } from "@/lib/animate";
+import { animateFrames, animateSize, defaultAnimateSettings, gifSize, pairedLora, parseTemplatesText, stepSplit, type AnimateSettings } from "@/lib/animate";
 
 function refsOk(wf: ApiWorkflow) {
   expect(validateWorkflow(wf)).toEqual([]);
@@ -110,5 +110,32 @@ describe("Animieren-Hilfen", () => {
     expect(pairedLora("Twist_HIGH_v1.safetensors", all, "low")).toBe("Twist_LOW_v1.safetensors");
     expect(pairedLora("wave-low.safetensors", all, "high")).toBe("wave-high.safetensors");
     expect(pairedLora("solo.safetensors", all, "low")).toBe("");
+  });
+});
+
+describe("Vorlagen einfügen", () => {
+  it("liest einen JSON-Block mit Text drumherum", () => {
+    const text = 'Hier deine Vorlage:\n```json\n{"name":"Winken","hint":"stehend, frontal","prompt":"she waves","seconds":4,"loras":[{"high":"w_HIGH.safetensors","low":"w_LOW.safetensors","strength":0.8,"url":"https://civitai.com/models/1"}]}\n```\nViel Spaß';
+    const { templates, error } = parseTemplatesText(text);
+    expect(error).toBeNull();
+    expect(templates).toHaveLength(1);
+    expect(templates[0]).toMatchObject({ name: "Winken", hint: "stehend, frontal", prompt: "she waves", seconds: 4 });
+    expect(templates[0].loras![0]).toMatchObject({ high: "w_HIGH.safetensors", low: "w_LOW.safetensors", strength: 0.8, url: "https://civitai.com/models/1" });
+  });
+
+  it("liest Listen und { templates }", () => {
+    expect(parseTemplatesText('[{"name":"a","prompt":"x"},{"name":"b","prompt":"y"}]').templates).toHaveLength(2);
+    expect(parseTemplatesText('{"templates":[{"name":"a","prompt":"x"}]}').templates).toHaveLength(1);
+  });
+
+  it("verwirft leere LoRAs und unsichere Links", () => {
+    const { templates } = parseTemplatesText('{"name":"a","prompt":"x","loras":[{"high":"","low":""},{"high":"h.safetensors","url":"javascript:alert(1)"}]}');
+    expect(templates[0].loras).toHaveLength(1);
+    expect(templates[0].loras![0].url).toBeUndefined();
+  });
+
+  it("meldet kaputtes JSON", () => {
+    expect(parseTemplatesText("kein json").error).toBeTruthy();
+    expect(parseTemplatesText('{"foo":1}').error).toMatch(/keine Vorlage/);
   });
 });

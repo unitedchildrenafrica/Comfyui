@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
+import { PasteButton } from "@/components/PasteButton";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, ProgressBar, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import {
   ANIMATE_MAX_SECONDS,
@@ -18,6 +19,7 @@ import {
   defaultAnimateSettings,
   isBaseWanLora,
   pairedLora,
+  parseTemplatesText,
 } from "@/lib/animate";
 import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import type { JobRecord } from "@/lib/types";
@@ -60,6 +62,7 @@ export function AnimateForm() {
   const [submitError, setSubmitError] = useState<{ message: string; nodeErrors?: Record<string, unknown>; comfyDown?: boolean } | null>(null);
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [tplMsg, setTplMsg] = useState<string | null>(null);
+  const [pasteText, setPasteText] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   const loadStatus = useCallback(async (refresh = false) => {
@@ -212,6 +215,32 @@ export function AnimateForm() {
     setTemplates(r.templates);
     set({ templateId: null, templateName: undefined });
   };
+  /** Vorlagen aus der Zwischenablage (z. B. von Grok): gleicher Name = überschreiben, sonst neu */
+  const importTemplates = async (text: string) => {
+    const { templates: parsed, error } = parseTemplatesText(text);
+    if (error) return setTplMsg(error);
+    let list = templates;
+    let firstId: string | null = null;
+    try {
+      for (const t of parsed) {
+        const same = list.find((x) => x.name.trim().toLowerCase() === (t.name ?? "").trim().toLowerCase());
+        const r = await api<{ template: AnimateTemplate; templates: AnimateTemplate[] }>("/api/animate/templates", {
+          method: "PUT",
+          json: { template: { ...t, id: same?.id } },
+        });
+        list = r.templates;
+        firstId ??= r.template.id;
+      }
+    } catch (err) {
+      return setTplMsg((err as Error).message);
+    }
+    setTemplates(list);
+    const first = list.find((t) => t.id === firstId);
+    if (first) applyTemplate(first);
+    setPasteText("");
+    setTplMsg(`${parsed.length === 1 ? `Vorlage „${first?.name}“` : `${parsed.length} Vorlagen`} übernommen.`);
+  };
+
   const changed =
     !!current &&
     (current.prompt !== s.prompt || current.seconds !== s.seconds || JSON.stringify(current.loras) !== JSON.stringify(s.loras));
@@ -356,6 +385,14 @@ export function AnimateForm() {
             + Als neue Vorlage
           </button>
         </div>
+        <PasteButton block label="📋 Vorlage einfügen (z. B. von Grok)" onPaste={importTemplates} />
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted">Einfügen klappt nicht? Hier manuell einfügen</summary>
+          <textarea className="input mt-2 min-h-24 font-mono text-xs" value={pasteText} onChange={(e) => setPasteText(e.target.value)} placeholder='{"name": …, "prompt": …, "loras": […]}' />
+          <button type="button" className="btn btn-ghost mt-2 w-full" disabled={!pasteText.trim()} onClick={() => importTemplates(pasteText)}>
+            Übernehmen
+          </button>
+        </details>
         {tplMsg && <p className="text-xs text-muted">{tplMsg}</p>}
       </Section>
 
@@ -377,6 +414,15 @@ export function AnimateForm() {
               <Field label="Low-Noise">
                 <Select value={l.low} options={loraOptions} onChange={(v) => setLora(i, { low: v, high: l.high || pairedLora(v, allLoras, "high") })} />
               </Field>
+              {status && [l.high, l.low].some((n) => n && !allLoras.includes(n)) && (
+                <WarnBox>
+                  Nicht auf dem Pod: {[l.high, l.low].filter((n) => n && !allLoras.includes(n)).join(", ")}.{" "}
+                  <Link href={l.url ? `/modelle?url=${encodeURIComponent(l.url)}` : "/modelle"} className="underline">
+                    {l.url ? "Über den Link laden" : "Über „Modelle laden“ holen"}
+                  </Link>
+                  , danach ↻ oben bzw. Seite neu laden.
+                </WarnBox>
+              )}
               <Field label="Stärke">
                 <Slider value={l.strength} min={0} max={2} step={0.05} onChange={(v) => setLora(i, { strength: v })} />
               </Field>
