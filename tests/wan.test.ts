@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import { buildWorkflow } from "@/lib/builders/wan";
+import { isRef, validateWorkflow, type ApiWorkflow } from "@/lib/builders/common";
+import { animateFrames, animateSize, defaultAnimateSettings, gifSize, pairedLora, stepSplit, type AnimateSettings } from "@/lib/animate";
+
+function refsOk(wf: ApiWorkflow) {
+  expect(validateWorkflow(wf)).toEqual([]);
+  for (const n of Object.values(wf)) {
+    expect(n.class_type).toBeTruthy();
+    for (const v of Object.values(n.inputs)) if (isRef(v)) expect(wf[v[0]]).toBeDefined();
+  }
+}
+
+const base = (over: Partial<AnimateSettings> = {}): AnimateSettings => ({
+  ...defaultAnimateSettings(),
+  image: "start_abc.png",
+  imageWidth: 768,
+  imageHeight: 1152,
+  prompt: "she waves at the camera",
+  ...over,
+});
+
+describe("Wan-Builder", () => {
+  it("setzt Bild, Prompt, Seed, Größe und Länge", () => {
+    const wf = buildWorkflow({ settings: base(), seed: 7, prefix: "animieren/2026-12-03/clip" });
+    refsOk(wf);
+    expect(wf["11"].inputs.image).toBe("start_abc.png");
+    expect(wf["9"].inputs.text).toBe("she waves at the camera");
+    expect(wf["13"].inputs.noise_seed).toBe(7);
+    expect(wf["12"].inputs.length).toBe(81);
+    // Hochformat bleibt Hochformat
+    expect(wf["12"].inputs.width).toBeLessThan(wf["12"].inputs.height as number);
+    expect(wf["16"].inputs.filename_prefix).toBe("animieren/2026-12-03/clip");
+    expect(wf["18"].inputs.filename_prefix).toBe("animieren/2026-12-03/clip");
+  });
+
+  it("teilt die Schritte zwischen High und Low auf", () => {
+    const wf = buildWorkflow({ settings: base({ steps: 6 }), seed: 1, prefix: "a/b" });
+    expect(wf["13"].inputs).toMatchObject({ steps: 6, start_at_step: 0, end_at_step: 3 });
+    expect(wf["14"].inputs).toMatchObject({ steps: 6, start_at_step: 3 });
+    expect(wf["14"].inputs.latent_image).toEqual(["13", 0]);
+  });
+
+  it("hängt Motion-LoRAs als Ketten vor den Shift", () => {
+    const wf = buildWorkflow({
+      settings: base({
+        loras: [
+          { high: "a_high.safetensors", low: "a_low.safetensors", strength: 0.8, enabled: true },
+          { high: "", low: "b_low.safetensors", strength: 1, enabled: true },
+          { high: "c_high.safetensors", low: "", strength: 1, enabled: false },
+        ],
+      }),
+      seed: 1,
+      prefix: "a/b",
+    });
+    refsOk(wf);
+    expect(wf["9100"].inputs).toMatchObject({ lora_name: "a_high.safetensors", strength_model: 0.8, model: ["5", 0] });
+    expect(wf["9200"].inputs).toMatchObject({ lora_name: "a_low.safetensors", model: ["6", 0] });
+    expect(wf["9201"].inputs).toMatchObject({ lora_name: "b_low.safetensors", model: ["9200", 0] });
+    expect(wf["9101"]).toBeUndefined();
+    expect(wf["7"].inputs.model).toEqual(["9100", 0]);
+    expect(wf["8"].inputs.model).toEqual(["9201", 0]);
+    // ausgeschaltete LoRA taucht nicht auf
+    expect(Object.values(wf).some((n) => n.inputs.lora_name === "c_high.safetensors")).toBe(false);
+  });
+
+  it("ohne LoRAs zeigt der Shift direkt auf die Lightning-LoRAs", () => {
+    const wf = buildWorkflow({ settings: base(), seed: 1, prefix: "a/b" });
+    expect(wf["7"].inputs.model).toEqual(["5", 0]);
+    expect(wf["8"].inputs.model).toEqual(["6", 0]);
+  });
+
+  it("GIF aus: GIF-Nodes fallen weg", () => {
+    const wf = buildWorkflow({ settings: base({ gif: false }), seed: 1, prefix: "a/b" });
+    refsOk(wf);
+    expect(wf["17"]).toBeUndefined();
+    expect(wf["18"]).toBeUndefined();
+    expect(wf["16"]).toBeDefined();
+  });
+});
+
+describe("Animieren-Hilfen", () => {
+  it("Größe: Vielfache von 16, Seitenverhältnis bleibt ungefähr", () => {
+    const { width, height } = animateSize(1152, 768, "480p");
+    expect(width % 16).toBe(0);
+    expect(height % 16).toBe(0);
+    expect(width / height).toBeCloseTo(1.5, 1);
+    expect(animateSize(1024, 1024, "720p")).toEqual({ width: 960, height: 960 });
+  });
+
+  it("Frames: 4n+1 und begrenzt", () => {
+    expect(animateFrames(5)).toBe(81);
+    expect(animateFrames(1)).toBe(33);
+    expect(animateFrames(99)).toBe(129);
+    for (const s of [2, 3, 4, 5, 6, 7, 8]) expect((animateFrames(s) - 1) % 4).toBe(0);
+  });
+
+  it("GIF: längere Seite 512, gerade Zahlen", () => {
+    expect(gifSize(832, 480)).toEqual({ width: 512, height: 296 });
+    expect(gifSize(400, 300)).toEqual({ width: 400, height: 300 });
+  });
+
+  it("Schritte aufteilen", () => {
+    expect(stepSplit(4)).toEqual({ total: 4, split: 2 });
+    expect(stepSplit(5)).toEqual({ total: 5, split: 3 });
+  });
+
+  it("LoRA-Paar erraten", () => {
+    const all = ["Twist_HIGH_v1.safetensors", "Twist_LOW_v1.safetensors", "wave-high.safetensors", "wave-low.safetensors"];
+    expect(pairedLora("Twist_HIGH_v1.safetensors", all, "low")).toBe("Twist_LOW_v1.safetensors");
+    expect(pairedLora("wave-low.safetensors", all, "high")).toBe("wave-high.safetensors");
+    expect(pairedLora("solo.safetensors", all, "low")).toBe("");
+  });
+});

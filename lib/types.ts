@@ -1,5 +1,7 @@
 // Gemeinsame Typen für Client und Server
 
+import type { AnimateSettings } from "./animate";
+
 export type ImageGenerator = "wai" | "pony" | "anima";
 
 export interface LoraEntry {
@@ -131,8 +133,9 @@ export interface JobRecord {
   /** Server-Modus: Pod, auf dem der Job eingereiht wurde */
   podId?: string;
   kind: "image" | "video";
-  generator: ImageGenerator | "h3";
-  settings: ImageSettings | H3Settings;
+  /** "wan" = Animieren (Bild → Video mit Wan 2.2) */
+  generator: ImageGenerator | "h3" | "wan";
+  settings: ImageSettings | H3Settings | AnimateSettings;
   prompt?: PromptItem;
   seed: number;
   batchId?: string;

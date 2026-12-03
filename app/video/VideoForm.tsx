@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BellToggle } from "@/components/Alarm";
@@ -169,7 +170,12 @@ export function VideoForm() {
     <main className="page">
       <div className="flex items-center justify-between px-1">
         <h1 className="text-lg font-semibold">MiniMax H3</h1>
-        <BellToggle />
+        <span className="flex items-center gap-3">
+          <Link href="/animieren" className="text-sm text-accent underline">
+            🎞️ Bild animieren
+          </Link>
+          <BellToggle />
+        </span>
       </div>
       {optError && (optError instanceof ApiError && optError.comfyDown ? <ComfyDown onRetry={reload} /> : <ErrorBox>{optError.message}</ErrorBox>)}
       {missing.length > 0 && <WarnBox>Auf dem Pod fehlen Nodes: {missing.join(", ")}. Video ist deaktiviert, bis ComfyUI-DaSiWa-Nodes installiert ist.</WarnBox>}

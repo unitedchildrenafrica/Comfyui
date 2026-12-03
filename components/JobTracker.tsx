@@ -137,7 +137,7 @@ export function JobTracker({ submitted, onUseSeed, onAgain }: { submitted: Submi
               ) : (
                 <a key={f.subfolder + f.filename} href={viewUrl(f)} target="_blank" rel="noreferrer">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={viewUrl(f, { preview: "webp;80" })} alt={f.filename} className="w-full rounded-lg" loading="lazy" />
+                  <img src={/\.gif$/i.test(f.filename) ? viewUrl(f) : viewUrl(f, { preview: "webp;80" })} alt={f.filename} className="w-full rounded-lg" loading="lazy" />
                 </a>
               ),
             )}

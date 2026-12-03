@@ -1,0 +1,220 @@
+// „Animieren“: Bild → kurzes Video/GIF mit Wan 2.2 I2V 14B (Client + Server).
+// Die Modelle liegen nicht dauerhaft auf dem Pod, sondern werden bei Bedarf über
+// „Modelle laden“ geholt (gleicher Download wie auf der Modelle-Seite).
+
+import type { ModelType } from "./modelLinks";
+
+const HF22 = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files";
+const HF21 = "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files";
+
+export interface WanFile {
+  filename: string;
+  type: ModelType;
+  url: string;
+  /** ungefähre Größe – für die Platz-Prüfung vor dem Download */
+  sizeBytes: number;
+  /** /object_info-Node und -Feld, in dessen Liste die Datei auftaucht */
+  node: "UNETLoader" | "CLIPLoader" | "VAELoader" | "LoraLoaderModelOnly";
+  field: "unet_name" | "clip_name" | "vae_name" | "lora_name";
+}
+
+export const WAN_FILES: WanFile[] = [
+  {
+    filename: "wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+    type: "unet",
+    url: `${HF22}/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors`,
+    sizeBytes: 14.3e9,
+    node: "UNETLoader",
+    field: "unet_name",
+  },
+  {
+    filename: "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+    type: "unet",
+    url: `${HF22}/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors`,
+    sizeBytes: 14.3e9,
+    node: "UNETLoader",
+    field: "unet_name",
+  },
+  {
+    filename: "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+    type: "text_encoder",
+    url: `${HF21}/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors`,
+    sizeBytes: 6.7e9,
+    node: "CLIPLoader",
+    field: "clip_name",
+  },
+  {
+    filename: "wan_2.1_vae.safetensors",
+    type: "vae",
+    url: `${HF22}/vae/wan_2.1_vae.safetensors`,
+    sizeBytes: 0.26e9,
+    node: "VAELoader",
+    field: "vae_name",
+  },
+  {
+    filename: "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    type: "lora",
+    url: `${HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors`,
+    sizeBytes: 1.3e9,
+    node: "LoraLoaderModelOnly",
+    field: "lora_name",
+  },
+  {
+    filename: "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+    type: "lora",
+    url: `${HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors`,
+    sizeBytes: 1.3e9,
+    node: "LoraLoaderModelOnly",
+    field: "lora_name",
+  },
+];
+
+export const WAN_TOTAL_GB = Math.round(WAN_FILES.reduce((a, f) => a + f.sizeBytes, 0) / 1e9);
+
+/** Node-Klassen, ohne die der Workflow nicht läuft */
+export const WAN_REQUIRED_NODES = [
+  "WanImageToVideo",
+  "UNETLoader",
+  "CLIPLoader",
+  "VAELoader",
+  "LoraLoaderModelOnly",
+  "ModelSamplingSD3",
+  "KSamplerAdvanced",
+  "ImageScale",
+  "VHS_VideoCombine",
+] as const;
+
+/** Lightning-LoRAs gehören zum Grundgerüst und tauchen nicht in der LoRA-Auswahl auf */
+export const isBaseWanLora = (name: string) => WAN_FILES.some((f) => f.type === "lora" && f.filename === name);
+
+/**
+ * Motion-LoRA für Wan 2.2: meist zwei Dateien (High-Noise und Low-Noise). Eine Seite darf
+ * leer bleiben – dann wirkt die LoRA nur in dieser Stufe.
+ */
+export interface WanLora {
+  high: string;
+  low: string;
+  strength: number;
+  enabled: boolean;
+}
+
+export interface AnimateTemplate {
+  id: string;
+  name: string;
+  /** Wozu das Bild passen sollte (Pose, Blickwinkel) – nur Anzeige */
+  hint: string;
+  prompt: string;
+  loras: WanLora[];
+  seconds: number;
+}
+
+export const ANIMATE_QUALITIES = [
+  { value: "480p", label: "480p (schnell)", area: 832 * 480 },
+  { value: "576p", label: "576p", area: 1024 * 576 },
+  { value: "720p", label: "720p (langsam)", area: 1280 * 720 },
+] as const;
+
+export type AnimateQuality = (typeof ANIMATE_QUALITIES)[number]["value"];
+
+export interface AnimateSettings {
+  /** Startbild im input-Ordner des Pods (Rückgabe von /api/upload) */
+  image: string;
+  /** Originalgröße des Bildes – daraus wird das Seitenverhältnis abgeleitet */
+  imageWidth: number;
+  imageHeight: number;
+  /** Vorlage, aus der Prompt und LoRAs stammen (nur Anzeige) */
+  templateId: string | null;
+  templateName?: string;
+  prompt: string;
+  loras: WanLora[];
+  seconds: number;
+  quality: AnimateQuality;
+  /** 4 = Lightning-Standard; mehr Schritte = etwas feiner, aber langsamer */
+  steps: number;
+  seed: number | null;
+  gif: boolean;
+  /** Dateiname (ohne Endung), leer = „clip“ */
+  name: string;
+}
+
+export const ANIMATE_FPS = 16;
+export const ANIMATE_MIN_SECONDS = 2;
+export const ANIMATE_MAX_SECONDS = 8;
+/** längere Seite des GIFs – hält die Datei klein genug zum Teilen */
+export const GIF_MAX_SIDE = 512;
+
+export function defaultAnimateSettings(): AnimateSettings {
+  return {
+    image: "",
+    imageWidth: 0,
+    imageHeight: 0,
+    templateId: null,
+    prompt: "",
+    loras: [],
+    seconds: 5,
+    quality: "480p",
+    steps: 4,
+    seed: null,
+    gif: true,
+    name: "",
+  };
+}
+
+const round16 = (v: number) => Math.max(256, Math.round(v / 16) * 16);
+
+/** Videogröße aus Seitenverhältnis des Bildes und Qualitätsstufe (Vielfache von 16) */
+export function animateSize(imageWidth: number, imageHeight: number, quality: AnimateQuality) {
+  const area = ANIMATE_QUALITIES.find((q) => q.value === quality)?.area ?? ANIMATE_QUALITIES[0].area;
+  const aspect = imageWidth > 0 && imageHeight > 0 ? imageWidth / imageHeight : 832 / 480;
+  const width = round16(Math.sqrt(area * aspect));
+  const height = round16(area / Math.sqrt(area * aspect));
+  return { width, height };
+}
+
+/** GIF-Größe: längere Seite GIF_MAX_SIDE, gerade Zahlen */
+export function gifSize(width: number, height: number) {
+  const f = Math.min(1, GIF_MAX_SIDE / Math.max(width, height));
+  const even = (v: number) => Math.max(2, Math.round((v * f) / 2) * 2);
+  return { width: even(width), height: even(height) };
+}
+
+/** Wan braucht 4n+1 Frames: 5 s bei 16 fps → 81 */
+export function animateFrames(seconds: number) {
+  const s = Math.min(ANIMATE_MAX_SECONDS, Math.max(ANIMATE_MIN_SECONDS, Math.round(seconds)));
+  return s * ANIMATE_FPS + 1;
+}
+
+/** Lightning-Schritte auf High-/Low-Noise aufteilen (erste Hälfte High) */
+export function stepSplit(steps: number) {
+  const total = Math.min(20, Math.max(2, Math.round(steps)));
+  return { total, split: Math.ceil(total / 2) };
+}
+
+export function activeWanLoras(loras: WanLora[]) {
+  return loras.filter((l) => l.enabled && (l.high || l.low));
+}
+
+/**
+ * Zur High-Datei die passende Low-Datei raten (gleicher Name mit „low“ statt „high“),
+ * damit man bei LoRA-Paaren nur eine Datei auswählen muss.
+ */
+export function pairedLora(name: string, all: string[], want: "high" | "low"): string {
+  const word = want === "low" ? "high" : "low";
+  const to = want;
+  if (!new RegExp(word, "i").test(name)) return "";
+  const sameCase = (m: string) => (m === m.toUpperCase() ? to.toUpperCase() : m[0] === m[0].toUpperCase() ? to[0].toUpperCase() + to.slice(1) : to);
+  const guess = name.replace(new RegExp(word, "gi"), sameCase);
+  return all.find((x) => x === guess) ?? all.find((x) => x.toLowerCase() === guess.toLowerCase()) ?? "";
+}
+
+/** Dateiname für die Ausgabe: nur harmlose Zeichen */
+export function safeAnimateName(name: string) {
+  return name.trim().replace(/[^\w\-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+}
+
+export function builtinAnimateTemplates(): AnimateTemplate[] {
+  return [
+    { id: "kniend", name: "Kniend, Beine gespreizt", hint: "Bild: kniend, frontal, Beine gespreizt", prompt: "", loras: [], seconds: 5 },
+    { id: "hinten", name: "Stehend von hinten", hint: "Bild: stehend, Ansicht von hinten", prompt: "", loras: [], seconds: 5 },
+  ];
+}

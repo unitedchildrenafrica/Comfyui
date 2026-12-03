@@ -423,11 +423,24 @@ export default function GalleryPage() {
               type="button"
               className="btn btn-primary"
               disabled={!current.hasSettings}
-              onClick={() => router.push(`/${current.kind === "video" ? "video" : "bild"}?from=${current.promptId}`)}
+              onClick={() => router.push(`/${current.generator === "wan" ? "animieren" : current.kind === "video" ? "video" : "bild"}?from=${current.promptId}`)}
             >
               Einstellungen übernehmen
             </button>
           </div>
+          {current.kind === "image" && !/\.gif$/i.test(current.filename) && (
+            <div className="px-3 pb-2">
+              <button
+                type="button"
+                className="btn btn-ghost w-full"
+                onClick={() =>
+                  router.push(`/animieren?${new URLSearchParams({ filename: current.filename, subfolder: current.subfolder, type: current.type })}`)
+                }
+              >
+                🎞️ Animieren
+              </button>
+            </div>
+          )}
           <p className="pb-2 text-center text-xs text-muted">
             {open! + 1} / {shown.length} · wischen zum Blättern
           </p>

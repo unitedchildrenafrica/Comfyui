@@ -152,6 +152,15 @@ Pro Auftrag: Abbrechen, „Fehler nochmal“, einzelne Bilder neu erzeugen, weit
 
 **Wieder entfernen:** Ordner `app/knete`, `app/api/knete`, `lib/knete.ts`, `lib/server/knete.ts`, `instrumentation.ts`, den Eintrag in `components/BottomNav.tsx` und diesen Abschnitt löschen.
 
+### 6e. Bild animieren (Wan 2.2, bei Bedarf)
+
+Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
+
+- **Modelle bei Bedarf:** Wan 2.2 I2V 14B (fp8, High- und Low-Noise), umt5-Text-Encoder, VAE und die 4-Step-Lightning-LoRAs (zusammen etwa 38 GB) liegen nicht im Setup. Fehlen sie auf dem Video-Pod, zeigt die Seite **⬇ Modelle laden** an. Geladen wird über den normalen Modell-Download, einmal pro Pod (Liste in `lib/animate.ts`).
+- **Vorlagen** liegen in `DATA_DIR/animate-templates.json`: Name, Hinweis, wozu das Bild passen sollte, Bewegungs-Prompt, Motion-LoRAs (je High- und Low-Datei plus Stärke) und Dauer. Zwei leere Vorlagen sind vorbereitet, Prompt und LoRAs trägst du selbst ein und speicherst sie mit „In … speichern“.
+- **Motion-LoRAs** für Wan 2.2 bestehen meist aus zwei Dateien. Wählst du die High-Datei, sucht die App die passende Low-Datei selbst heraus. Laden lassen sie sich über „Modelle laden“ als Video-LoRA.
+- Workflow: `workflows/WAN22_I2V.json`, Builder: `lib/builders/wan.ts`. Gerechnet wird auf dem Video-Pod; der braucht VideoHelperSuite (Setup „video“ oder „alles“).
+
 ### 7. Server-Modus: App dauerhaft auf eigenem Server (z. B. one.com)
 
 Die App läuft dann **immer** auf deinem Server unter `https://comfy.comfyusel.uk`, auch ohne Pod. Der GPU-Pod rechnet nur und meldet sich beim Start selbst an. Fertige Bilder und Videos werden **automatisch auf den Server kopiert**. Galerie, Favoriten, ZIP und Löschen funktionieren deshalb auch, wenn gerade kein Pod läuft. „Modelle laden“ wird an den Pod weitergereicht.
@@ -244,4 +253,5 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Alles einmal am echten Pod durchtesten (bisher nur gegen die Attrappe `dev/mock-comfy.mjs` gelaufen)
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
+- [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

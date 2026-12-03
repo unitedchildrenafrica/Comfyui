@@ -3,6 +3,7 @@ import path from "node:path";
 import { config } from "./config";
 import { builtinPresets, DEFAULT_NEGATIVE } from "../defaults";
 import type { BatchRecord, ImageSettings, JobRecord } from "../types";
+import { type AnimateTemplate, builtinAnimateTemplates } from "../animate";
 
 async function readJson<T>(file: string, fallback: T): Promise<T> {
   try {
@@ -161,4 +162,18 @@ export async function removeFavorites(list: { filename: string; subfolder: strin
   const favs = await getFavorites();
   const next = favs.filter((x) => !gone.has(favKey(x)));
   if (next.length !== favs.length) await saveFavorites(next);
+}
+
+// --- Animieren: Vorlagen (Pose → Bewegung) --------------------------------------------
+
+export async function getAnimateTemplates(): Promise<AnimateTemplate[]> {
+  const list = await readJson<AnimateTemplate[] | null>(config.dataPath("animate-templates.json"), null);
+  if (Array.isArray(list)) return list;
+  const initial = builtinAnimateTemplates();
+  await writeJson(config.dataPath("animate-templates.json"), initial).catch(() => {});
+  return initial;
+}
+
+export async function saveAnimateTemplates(list: AnimateTemplate[]) {
+  await writeJson(config.dataPath("animate-templates.json"), list);
 }

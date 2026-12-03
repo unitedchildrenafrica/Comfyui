@@ -24,7 +24,7 @@ export function BottomNav() {
     >
       <ul className="mx-auto flex max-w-2xl">
         {TABS.map((t) => {
-          const active = path.startsWith(t.href) || (t.href === "/einstellungen" && path.startsWith("/modelle"));
+          const active = path.startsWith(t.href) || (t.href === "/einstellungen" && path.startsWith("/modelle")) || (t.href === "/video" && path.startsWith("/animieren"));
           return (
             <li key={t.href} className="flex-1">
               <Link href={t.href} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-xs ${active ? "text-accent" : "text-muted"}`}>

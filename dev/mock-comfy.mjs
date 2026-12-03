@@ -12,11 +12,19 @@ const combo = (values) => [values];
 const NODES = {
   CheckpointLoaderSimple: { ckpt_name: combo(["wai_illustrious_v10.safetensors", "wai_illustrious_v17.safetensors", "ponyDiffusionV6XL.safetensors"]) },
   LoraLoader: { lora_name: combo((process.env.MOCK_LORAS || "detail_slider.safetensors,style_a.safetensors").split(",")) },
-  VAELoader: { vae_name: combo(["sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors"]) },
+  VAELoader: { vae_name: combo([...(process.env.MOCK_WAN ? ["wan_2.1_vae.safetensors"] : []), "sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors"]) },
   UpscaleModelLoader: { model_name: combo(["4x_foolhardy_Remacri.pth", "4x-UltraSharp.pth"]) },
   KSampler: { sampler_name: combo(["euler", "euler_ancestral", "dpmpp_2m"]), scheduler: combo(["normal", "karras", "simple"]) },
-  UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors"]) },
-  CLIPLoader: { clip_name: combo(["qwen_3_06b_base.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors"]) },
+  UNETLoader: {
+    unet_name: combo([
+      "anima-base-v1.0.safetensors",
+      "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : []),
+    ]),
+  },
+  CLIPLoader: {
+    clip_name: combo(["qwen_3_06b_base.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", ...(process.env.MOCK_WAN ? ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"] : [])]),
+  },
   KSamplerSelect: { sampler_name: combo(["euler", "res_multistep"]) },
   BasicScheduler: { scheduler: combo(["normal", "simple", "beta"]) },
   ModelSamplingAuraFlow: {},
@@ -27,6 +35,20 @@ const NODES = {
         FaceDetailer: { sampler_name: combo(["euler", "euler_ancestral", "dpmpp_2m"]), sam_detection_hint: combo(["center-1", "horizontal-2"]) },
         UltralyticsDetectorProvider: { model_name: combo(["bbox/face_yolov8m.pt", "bbox/hand_yolov8s.pt"]) },
       }),
+  // Animieren (Wan 2.2): Nodes immer da, Modelle nur mit MOCK_WAN=1 (sonst erscheint „Modelle laden“)
+  WanImageToVideo: {},
+  ModelSamplingSD3: {},
+  ImageScale: {},
+  KSamplerAdvanced: {},
+  VHS_VideoCombine: {},
+  LoraLoaderModelOnly: {
+    lora_name: combo([
+      ...(process.env.MOCK_LORAS || "detail_slider.safetensors,style_a.safetensors").split(","),
+      "motion_HIGH.safetensors",
+      "motion_LOW.safetensors",
+      ...(process.env.MOCK_WAN ? ["wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"] : []),
+    ]),
+  },
   MiniMaxH3Director: { mode: combo(["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]) },
   ...Object.fromEntries(
     ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWa_LTX2LoraLoader", "DaSiWa_SeedControl", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "FrameInterpolationModelLoader", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
@@ -36,7 +58,7 @@ const KNOWN = new Set([
   ...Object.keys(NODES),
   "CLIPTextEncode", "EmptyLatentImage", "EmptySD3LatentImage", "VAEDecode", "VAEEncode", "ImageScale", "SaveImage", "ImageUpscaleWithModel",
   "CLIPSetLastLayer", "ModelSamplingSD3", "FrameInterpolate", "ModelAttentionBackend", "ComfyMathExpression", "ModelPatchTorchSettings",
-  "VAEDecodeAudio", "BasicGuider", "SamplerCustomAdvanced",
+  "VAEDecodeAudio", "BasicGuider", "SamplerCustomAdvanced", "LoadImage",
 ]);
 
 // 1×1-PNG (lila)
@@ -78,6 +100,14 @@ function outputsFor(prompt) {
       const filename = `${base}_${String(++counter).padStart(5, "0")}_.png`;
       writeOutput(sub, filename, PNG);
       out[id] = { images: [{ filename, subfolder: sub, type: "output" }] };
+    }
+    if (n.class_type === "VHS_VideoCombine") {
+      const prefix = String(n.inputs.filename_prefix ?? "AnimateDiff");
+      const sub = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/")) : "";
+      const gif = String(n.inputs.format).startsWith("image/gif");
+      const filename = `${prefix.split("/").pop()}_${String(++counter).padStart(5, "0")}.${gif ? "gif" : "mp4"}`;
+      writeOutput(sub, filename, gif ? PNG : (PREVIEW_MP4 ?? Buffer.alloc(16)));
+      out[id] = { gifs: [{ filename, subfolder: sub, type: "output", format: n.inputs.format }] };
     }
     if (n.class_type === "DaSiWa_EnhancedVideoCombine") {
       // Wie der echte Node: %date:…%-Platzhalter auflösen, Zähler anhängen
