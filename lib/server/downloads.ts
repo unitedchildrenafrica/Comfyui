@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream, promises as fs } from "node:fs";
 import path from "node:path";
@@ -292,14 +293,95 @@ export async function startDownload(input: { url: string; type: ModelType; filen
   return job;
 }
 
-async function run(job: DownloadJob, rawUrl: string, dest: string, signal: AbortSignal) {
-  const part = `${dest}.part`;
+// Zwei Wege: aria2c (auf dem Pod vom Setup installiert) mit 16 Verbindungen wie im Setup-Skript –
+// eine einzelne Verbindung blieb auf Vast-Pods bei Hugging Face nach ~100 MB einfach stehen.
+// Ohne aria2 (lokal): fetch mit Hänger-Erkennung, setzt nach 60 s ohne Daten fort.
+
+let aria2Available: Promise<boolean> | null = null;
+function hasAria2(): Promise<boolean> {
+  aria2Available ??= new Promise((resolve) => {
+    const p = spawn("aria2c", ["--version"], { stdio: "ignore" });
+    p.on("error", () => resolve(false));
+    p.on("exit", (code) => resolve(code === 0));
+  });
+  return aria2Available;
+}
+
+const UNIT: Record<string, number> = { B: 1, KiB: 1024, MiB: 1024 ** 2, GiB: 1024 ** 3, TiB: 1024 ** 4 };
+const toBytes = (n: string, unit: string) => Number(n) * (UNIT[unit] ?? 1);
+
+/** Fortschritt aus der aria2-Ausgabe, z. B. „[#2089b0 400MiB/1.2GiB(32%) CN:16 DL:115MiB ETA:7s]“ */
+export function parseAria2Progress(text: string): { received: number; total: number | null; speed: number } | null {
+  const all = [...text.matchAll(/\[#\w+ ([\d.]+)(B|KiB|MiB|GiB|TiB)\/([\d.]+)(B|KiB|MiB|GiB|TiB)(?:\(\d+%\))?(?:[^\]]*?DL:([\d.]+)(B|KiB|MiB|GiB|TiB))?/g)];
+  const m = all.at(-1);
+  if (!m) return null;
+  const total = toBytes(m[3], m[4]);
+  return { received: toBytes(m[1], m[2]), total: total > 0 ? total : null, speed: m[5] ? toBytes(m[5], m[6]) : 0 };
+}
+
+async function viaAria2(job: DownloadJob, rawUrl: string, part: string, signal: AbortSignal) {
+  const { url, headers } = authedUrl(rawUrl);
+  const args = [
+    "-x16", "-s16", "-k1M", "-c",
+    "--auto-file-renaming=false", "--allow-overwrite=true", "--file-allocation=none",
+    "--max-tries=10", "--retry-wait=5", "--lowest-speed-limit=100K",
+    "--summary-interval=1", "--console-log-level=warn", "--download-result=hide",
+    "-d", path.dirname(part), "-o", path.basename(part),
+    ...Object.entries(headers).map(([k, v]) => `--header=${k}: ${v}`),
+    url,
+  ];
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("aria2c", args, { stdio: ["ignore", "pipe", "pipe"] });
+    let tail = "";
+    const onData = (buf: Buffer) => {
+      tail = (tail + buf.toString()).slice(-4000);
+      const p = parseAria2Progress(tail);
+      if (p) {
+        job.received = p.received;
+        if (p.total) job.total = p.total;
+        job.speed = p.speed;
+      }
+    };
+    child.stdout.on("data", onData);
+    child.stderr.on("data", onData);
+    const kill = () => child.kill("SIGTERM");
+    signal.addEventListener("abort", kill, { once: true });
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      signal.removeEventListener("abort", kill);
+      if (signal.aborted) return reject(new Error("abgebrochen"));
+      if (code === 0) return resolve();
+      const msg = tail.split("\n").map((l) => l.trim()).filter((l) => /error|errorCode|status=/i.test(l)).at(-1);
+      reject(new Error(`aria2 Fehler ${code}${msg ? `: ${msg.slice(0, 200)}` : ""}`));
+    });
+  });
+  const size = await fs.stat(part).then((st) => st.size, () => 0);
+  job.received = size;
+  job.total ??= size;
+}
+
+class StallError extends Error {}
+
+/** Ein fetch-Versuch; setzt eine vorhandene .part-Datei fort. Wirft StallError nach 60 s ohne Daten. */
+async function fetchOnce(job: DownloadJob, rawUrl: string, part: string, signal: AbortSignal) {
+  const { url, headers } = authedUrl(rawUrl);
+  const existing = await fs.stat(part).then((st) => st.size, () => 0);
+  if (existing > 0) headers.range = `bytes=${existing}-`;
+  const inner = new AbortController();
+  const onAbort = () => inner.abort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  let stalled = false;
+  let stallTimer: ReturnType<typeof setTimeout> | null = null;
+  const arm = () => {
+    if (stallTimer) clearTimeout(stallTimer);
+    stallTimer = setTimeout(() => {
+      stalled = true;
+      inner.abort();
+    }, 60_000);
+  };
   try {
-    const { url, headers } = authedUrl(rawUrl);
-    // Abgebrochenen Download fortsetzen, falls .part schon da ist
-    const existing = await fs.stat(part).then((s) => s.size, () => 0);
-    if (existing > 0) headers.range = `bytes=${existing}-`;
-    const res = await fetch(url, { headers, redirect: "follow", signal });
+    arm();
+    const res = await fetch(url, { headers, redirect: "follow", signal: inner.signal });
     if (!res.ok || !res.body) {
       const hint = res.status === 401 || res.status === 403 ? " – Token fehlt/ungültig oder Modell braucht Login" : "";
       throw new Error(`HTTP ${res.status}${hint}`);
@@ -313,6 +395,7 @@ async function run(job: DownloadJob, rawUrl: string, dest: string, signal: Abort
     let windowBytes = 0;
     const counter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
+        arm();
         job.received += chunk.length;
         windowBytes += chunk.length;
         const now = Date.now();
@@ -328,8 +411,35 @@ async function run(job: DownloadJob, rawUrl: string, dest: string, signal: Abort
       Readable.fromWeb(res.body as import("node:stream/web").ReadableStream),
       counter,
       createWriteStream(part, { flags: resumed ? "a" : "w" }),
-      { signal },
+      { signal: inner.signal },
     );
+  } catch (err) {
+    if (stalled && !signal.aborted) throw new StallError("Download hängt");
+    throw err;
+  } finally {
+    if (stallTimer) clearTimeout(stallTimer);
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function viaFetch(job: DownloadJob, rawUrl: string, part: string, signal: AbortSignal) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await fetchOnce(job, rawUrl, part, signal);
+      if (job.total && job.received < job.total) throw new StallError("Verbindung vorzeitig zu");
+      return;
+    } catch (err) {
+      if (!(err instanceof StallError) || attempt >= 6 || signal.aborted) throw err;
+      job.speed = 0;
+    }
+  }
+}
+
+async function run(job: DownloadJob, rawUrl: string, dest: string, signal: AbortSignal) {
+  const part = `${dest}.part`;
+  try {
+    if (await hasAria2()) await viaAria2(job, rawUrl, part, signal);
+    else await viaFetch(job, rawUrl, part, signal);
     if (job.total && job.received < job.total) throw new Error("Download unvollständig – nochmal starten (setzt fort)");
     // Fehlerseite statt Modell?
     if (job.received < 100_000) {
@@ -343,6 +453,7 @@ async function run(job: DownloadJob, rawUrl: string, dest: string, signal: Abort
     if (signal.aborted) {
       job.status = "cancelled";
       await fs.rm(part, { force: true }).catch(() => {});
+      await fs.rm(`${part}.aria2`, { force: true }).catch(() => {});
     } else {
       job.status = "error";
       job.error = err instanceof Error ? err.message : String(err);
