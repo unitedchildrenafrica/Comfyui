@@ -42,7 +42,7 @@ Vor dem Start prüfen (klare Meldung statt Absturz):
 - `CLIPLoader.type` enthält kein `krea2` → „ComfyUI auf dem Pod zu alt für Krea 2 – bitte updaten“
 - `system.argv` aus `/system_stats` enthält `--use-sage-attention` oder `--fast` → **Warnung**
   „Mit diesen Startparametern liefert Krea 2 schwarze Bilder. ComfyUI ohne sie starten
-  (`bash /workspace/start_comfy.sh bild`).“ Kein Blockieren, kein Schwarzbild-Erkenner.
+  (`bash /workspace/start_comfy.sh video nosage` bzw. `bild nosage`).“ Kein Blockieren, kein Schwarzbild-Erkenner.
 - Server-Modus: alle Prüfungen gegen den **Bild-Pod** (`withRole("bild")`).
 
 ### Auflösung

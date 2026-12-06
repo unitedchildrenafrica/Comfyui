@@ -283,17 +283,22 @@ step "7c. SageAttention (optional schnellere Attention)"
 # Version 1 ist reines Triton – läuft auf 4090 und 5090 ohne Kompilieren. Eingeschaltet wird sie
 # erst mit „bash /workspace/start_comfy.sh … sage“ (oder SAGE=1 beim Setup).
 $P -m pip install -q "sageattention==1.0.6" 2>/dev/null && $P -c "import sageattention" 2>/dev/null &&
-  echo ">> SageAttention installiert (Schalter: start_comfy.sh bild sage)" || echo ">> SageAttention nicht installierbar – egal, läuft auch ohne"
+  echo ">> SageAttention installiert (Schalter: start_comfy.sh <profil> sage)" || echo ">> SageAttention nicht installierbar – egal, läuft auch ohne"
 
 step "8. ComfyUI starten (Port $PORT)"
-# Speicher-Profil: „bild“ = Modelle bleiben zwischen Jobs im RAM/VRAM (schnell – auch bei Videos,
-# wenn genug RAM da ist), „video“ = nach jedem Job alles entladen, kein Cache (wie im
-# ursprünglichen H3-Skript – für Pods mit wenig RAM, lädt dafür jedes Mal neu von der Platte).
+# Speicher-Profil:
+#   „video“ = vor jedem Job die Grafikkarte räumen, nichts cachen (wie im ursprünglichen H3-Skript).
+#             Auf der 4090 (24 GB) das schnelle Profil für Videos: Das H3-Modell bekommt das ganze VRAM,
+#             statt bei jedem Sampling-Step Teile über PCIe nachzuladen. Gemessen: 13-s-Clip mit
+#             „bild“ ~21 min, auf Pods mit „video“ früher ~11 min.
+#   „bild“  = Modelle bleiben zwischen Jobs geladen – gut für viele Bilder hintereinander.
+# Darum: jeder Pod mit Video (Modus video/alles) startet mit „video“, egal wie viel RAM er hat;
+# reine Bild-Pods mit „bild“.
 RAM_GB=$(awk '/MemTotal/ {print int($2/1048576)}' /proc/meminfo)
 LIMIT=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
 [ "$LIMIT" != max ] && [ "$LIMIT" -gt 0 ] 2>/dev/null && RAM_GB=$(( LIMIT / 1073741824 ))
 DEFAULT_PROFILE=bild
-if [ "$MODE" != bilder ] && [ "${RAM_GB:-0}" -lt 56 ]; then DEFAULT_PROFILE=video; fi
+if [ "$MODE" != bilder ]; then DEFAULT_PROFILE=video; fi
 echo ">> RAM ${RAM_GB} GB → Speicher-Profil $DEFAULT_PROFILE"
 DEFAULT_SAGE=""; [ "${SAGE:-0}" = 1 ] && DEFAULT_SAGE=sage
 cat > /workspace/start_comfy.sh << EOF

@@ -16,7 +16,7 @@ export function krea2StartupWarning(argv: unknown): string | null {
   if (!flags.length) return null;
   return (
     `ComfyUI läuft mit ${flags.join(" ")} – damit liefert Krea 2 schwarze Bilder. ` +
-    "ComfyUI ohne diese Parameter neu starten: bash /workspace/start_comfy.sh bild"
+    "ComfyUI ohne diese Parameter neu starten: bash /workspace/start_comfy.sh video nosage (Pod mit Video) bzw. bild nosage (reiner Bild-Pod)"
   );
 }
 
