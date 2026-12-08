@@ -12,12 +12,12 @@ const combo = (values) => [values];
 const NODES = {
   CheckpointLoaderSimple: { ckpt_name: combo(["wai_illustrious_v10.safetensors", "wai_illustrious_v17.safetensors", "ponyDiffusionV6XL.safetensors"]) },
   LoraLoader: { lora_name: combo((process.env.MOCK_LORAS || "detail_slider.safetensors,style_a.safetensors,krea2_nsfw_v2.safetensors,krea2_turbo_nsfw.safetensors").split(",")) },
-  VAELoader: { vae_name: combo([...(process.env.MOCK_WAN ? ["wan_2.1_vae.safetensors"] : []), "sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors"]) },
+  VAELoader: { vae_name: combo([...(process.env.MOCK_WAN ? ["wan_2.1_vae.safetensors"] : []), "sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors", ...(process.env.MOCK_NO_H3_IMAGE ? [] : ["minimax_h3_image_vae_fp16.safetensors"])]) },
   UpscaleModelLoader: { model_name: combo(["4x_foolhardy_Remacri.pth", "4x-UltraSharp.pth", "2x-AnimeSharpV4_RCAN.safetensors"]) },
   KSampler: { sampler_name: combo(["euler", "euler_ancestral", "dpmpp_2m"]), scheduler: combo(["normal", "karras", "simple"]) },
-  UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "krea2_turbo_fp8_scaled.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors", ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : [])]) },
+  UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "krea2_turbo_fp8_scaled.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors", ...(process.env.MOCK_NO_H3_IMAGE ? [] : ["minimax_h3_image_pruned_int8_convrot.safetensors"]), ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : [])]) },
   CLIPLoader: {
-    clip_name: combo(["qwen_3_06b_base.safetensors", "qwen3vl_4b_fp8_scaled.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", ...(process.env.MOCK_WAN ? ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"] : [])]),
+    clip_name: combo(["qwen_3_06b_base.safetensors", "qwen3vl_4b_fp8_scaled.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors", "qwen3.5_9b_w4a8_gptq.safetensors", ...(process.env.MOCK_WAN ? ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"] : [])]),
     // MOCK_OLD_COMFY=1: ComfyUI ohne Krea-2-Unterstützung
     type: combo(["stable_diffusion", "qwen_image", ...(process.env.MOCK_OLD_COMFY ? [] : ["krea2"])]),
   },
@@ -45,6 +45,9 @@ const NODES = {
       ...(process.env.MOCK_WAN ? ["wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"] : []),
     ]),
   },
+  // MiniMax-H3-Image (ComfyUI ≥ 0.45)
+  MiniMaxH3ImageConditioning: {},
+  TextGenerateV2: {},
   MiniMaxH3Director: { mode: combo(["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]) },
   ...Object.fromEntries(
     ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWa_LTX2LoraLoader", "DaSiWa_SeedControl", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "FrameInterpolationModelLoader", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
@@ -55,6 +58,7 @@ const KNOWN = new Set([
   "CLIPTextEncode", "EmptyLatentImage", "EmptySD3LatentImage", "VAEDecode", "VAEEncode", "ImageScale", "SaveImage", "ImageUpscaleWithModel", "ImageFromBatch",
   "CLIPSetLastLayer", "ModelSamplingSD3", "FrameInterpolate", "ModelAttentionBackend", "ComfyMathExpression", "ModelPatchTorchSettings",
   "VAEDecodeAudio", "BasicGuider", "SamplerCustomAdvanced", "ConditioningZeroOut", "LoadImage",
+  "ResizeImageMaskNode", "PrimitiveStringMultiline", "StringReplace", "JsonExtractString",
 ]);
 
 // 1×1-PNG (lila)

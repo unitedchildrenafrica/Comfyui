@@ -133,6 +133,21 @@ export interface H3Settings {
   stillScale?: number;
   /** Bild-Modus: Upscale-Modell zum Schärfen (×2), leer = aus */
   stillUpscale?: string;
+  /**
+   * Bild-Modus: womit gerechnet wird. "image" = offizielles MiniMax-H3-Image (echtes Bildmodell,
+   * Refs als <Picture N>), "video" = Notlösung über den kürzesten Video-Take. Leer = image, wenn auf dem Pod.
+   */
+  stillEngine?: "image" | "video";
+  /** H3-Image: Fläche in Megapixeln (4 / 8 / 16), Seitenverhältnis aus width/height */
+  imageMp?: number;
+  /** H3-Image: Modell (diffusion_models), Text-Encoder, VAE */
+  imageUnet?: string;
+  imageClip?: string;
+  imageVae?: string;
+  /** H3-Image: Prompt über den Prompt-Erweiterer (Qwen3.5 9B) ausformulieren lassen */
+  imagePe?: boolean;
+  /** H3-Image: Datei des Prompt-Erweiterers (vom Formular gesetzt, wenn auf dem Pod) */
+  imagePeModel?: string;
   /** Video-Batch: Prompts getrennt durch „---“ oder „Clip N“-Zeilen */
   batchText?: string;
 }

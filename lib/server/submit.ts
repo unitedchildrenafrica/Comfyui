@@ -3,6 +3,7 @@ import { parseBatch, type BatchError } from "../batch";
 import { buildWorkflow as buildAnima } from "../builders/anima";
 import { buildWorkflow as buildKrea2 } from "../builders/krea2";
 import { krea2Problems } from "../krea2";
+import { buildWorkflow as buildH3Image } from "../builders/h3image";
 import { buildWorkflow as buildH3, h3PromptText } from "../builders/h3";
 import { buildWorkflow as buildWai } from "../builders/wai";
 import { parseVideoBatch, settingsForItem } from "../h3batch";
@@ -145,6 +146,10 @@ async function submitImageJobsHere(input: ImageSettings): Promise<SubmitResult> 
   return result;
 }
 
+/** Bild-Modus mit dem offiziellen MiniMax-H3-Image (sonst Video bzw. Notlösung über den kurzen Take) */
+const isH3Image = (s: H3Settings) => !!s.still && s.stillEngine === "image";
+const buildH3Any = (settings: H3Settings, seed: number) => (isH3Image(settings) ? buildH3Image({ settings, seed }) : buildH3({ settings, seed }));
+
 export function submitVideoJob(input: H3Settings) {
   // Videos auf den Video-Pod (bei nur einem Pod: der eine)
   return withRole("video", () => submitVideoJobHere(input));
@@ -155,7 +160,7 @@ async function submitVideoJobHere(input: H3Settings) {
   const { refTabs: _t, refExtra: _e, ...settings } = input;
   await ensureRefsOnPod(settings.refs ?? []);
   const seed = settings.seed ?? randomSeed();
-  const wf = buildH3({ settings, seed });
+  const wf = buildH3Any(settings, seed);
   const promptId = await queuePrompt(wf, getClientId());
   registerPromptNodes(promptId, wf);
   const text = h3PromptText(settings);
@@ -188,10 +193,11 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
     tabs: settings.refTabs,
     extra: settings.refExtra,
     defaultTab: settings.refTab,
+    image: isH3Image(settings),
   });
   if (errors.length) throw new BatchParseError(errors);
   if (!items.length) throw new BatchParseError([{ block: 0, message: "Keine Prompts gefunden" }]);
-  const limit = settings.refTabs ? null : refLimitError(settings.refs ?? []);
+  const limit = settings.refTabs || isH3Image(settings) ? null : refLimitError(settings.refs ?? []);
   if (limit) throw new BatchParseError([{ block: 0, message: limit }]);
   // Refs aller benutzten Tabs vorab auf den Pod – fehlt eine, startet gar nichts (statt nachts abzubrechen)
   await ensureRefsOnPod(items.flatMap((it) => it.refs ?? settings.refs ?? []));
@@ -202,7 +208,7 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
   for (const [index, item] of items.entries()) {
     const itemSettings = settingsForItem(settings, item);
     const seed = settings.seed ?? randomSeed();
-    const wf = buildH3({ settings: itemSettings, seed });
+    const wf = buildH3Any(itemSettings, seed);
     const name = item.name || `Clip ${index + 1}`;
     try {
       const promptId = await queuePrompt(wf, clientId);
@@ -292,7 +298,7 @@ async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: st
   const ids: string[] = [];
   for (const [index, { job, settings }] of remapped.entries()) {
     let wf;
-    if (kind === "video") wf = buildH3({ settings: settings as H3Settings, seed: job.seed });
+    if (kind === "video") wf = buildH3Any(settings as H3Settings, job.seed);
     else {
       const s = settings as ImageSettings;
       const prompt = job.prompt ?? { positive: s.positive, negative: s.negative, name: job.label || "bild" };
