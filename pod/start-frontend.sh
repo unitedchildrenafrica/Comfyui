@@ -225,6 +225,21 @@ if [ "$AGENT" = 1 ]; then
 
   # Lebenszeichen: alle 60 s anmelden (bis zur ersten Anmeldung alle 5 s). Bei Quick Tunnels
   # wird jedes Mal die aktuelle Adresse aus dem Log genommen – auch nach einem Tunnel-Neustart.
+  # Manche Pod-Images haben veraltete Root-Zertifikate: curl meldet dann bei der Anmeldung
+  # „SSL certificate problem: unable to get local issuer certificate“ (Exit 60) und der Pod
+  # erscheint nie in der App. In dem Fall die aktuellen Zertifikate von Node nehmen.
+  CA_RC=0
+  curl -sS -m 20 -o /dev/null "$VPS_URL/" 2>/dev/null || CA_RC=$?
+  if [ "$CA_RC" = 60 ] || [ "$CA_RC" = 77 ] || [ "$CA_RC" = 35 ]; then
+    if node -e 'console.log(require("tls").rootCertificates.join("\n"))' > "$RUN_DIR/ca-node.pem" 2>/dev/null &&
+       curl -sS -m 20 -o /dev/null --cacert "$RUN_DIR/ca-node.pem" "$VPS_URL/" 2>/dev/null; then
+      export CURL_CA_BUNDLE="$RUN_DIR/ca-node.pem"
+      log "Zertifikate des Pod-Images veraltet – nutze die von Node für die Anmeldung."
+    else
+      log "WARNUNG: HTTPS zu $VPS_URL klappt nicht (curl-Fehler $CA_RC) – Anmeldung wird scheitern."
+    fi
+  fi
+
   stop_pid heartbeat
   GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr -d '"' || true)
   GPU_NAME="${GPU_NAME:-GPU}"
