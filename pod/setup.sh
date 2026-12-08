@@ -257,19 +257,6 @@ if want video; then
      "$M/frame_interpolation" rife_v4.26.safetensors "${HFH[@]}"
   dl "$HF/Kim2091/2x-AnimeSharpV4/resolve/main/2x-AnimeSharpV4_RCAN.safetensors" \
      "$M/upscale_models" 2x-AnimeSharpV4_RCAN.safetensors "${HFH[@]}"
-  # MiniMax-H3-Image: offizielles Bildmodell für den Bild-Modus im Video-Tab (~22 GB, H3_IMAGE=0 überspringt).
-  # Text-Encoder ist derselbe wie bei H3-Video (qwen3vl_32b … nvfp4_awq, oben).
-  if [ "${H3_IMAGE:-1}" != 0 ]; then
-    dl "$HF/Comfy-Org/MiniMax-H3-Image/resolve/main/diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors" \
-       "$M/diffusion_models" minimax_h3_image_pruned_int8_convrot.safetensors "${HFH[@]}"
-    dl "$HF/Comfy-Org/MiniMax-H3-Image/resolve/main/vae/minimax_h3_image_vae_fp16.safetensors" \
-       "$M/vae" minimax_h3_image_vae_fp16.safetensors "${HFH[@]}"
-  fi
-  # Optional: Prompt-Erweiterer für H3-Image (Qwen3.5 9B, 7,3 GB) – H3_IMAGE_PE=1
-  if [ "${H3_IMAGE_PE:-0}" = 1 ]; then
-    dl "$HF/Comfy-Org/Qwen3.5/resolve/main/text_encoders/qwen3.5_9b_w4a8_gptq.safetensors" \
-       "$M/text_encoders" qwen3.5_9b_w4a8_gptq.safetensors "${HFH[@]}"
-  fi
   # Manche Workflows suchen die VAEs im vae-Hauptordner
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_video_vae_fp16.safetensors" "$M/vae/minimax_h3_video_vae_fp16.safetensors"
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors" "$M/vae/minimax_h3_audio_vae_fp32.safetensors"

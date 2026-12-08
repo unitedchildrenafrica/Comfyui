@@ -13,8 +13,7 @@ export async function POST(req: NextRequest) {
     if (!settings?.mode) return badRequest("Ungültige Einstellungen");
     // Im Batch prüft der Parser jeden Clip mit seinem eigenen Ref-Tab
     if (settings.promptInput === "batch") return Response.json(await submitVideoBatch(settings));
-    // H3-Image nimmt bis zu 16 Bilder (Audio/Video werden ignoriert) – das Director-Limit gilt nur fürs Video
-    const limit = settings.still && settings.stillEngine === "image" ? null : refLimitError(settings.refs ?? []);
+    const limit = refLimitError(settings.refs ?? []);
     if (limit) return badRequest(limit);
     const single = await submitVideoJob(settings);
     return Response.json({ ...single, promptIds: [single.promptId], seeds: [single.seed] });

@@ -253,15 +253,11 @@ Im Video-Formular unter Prompt **„Batch“** wählen – oder einfach mehrere 
 
 ### MiniMax H3: Bilder (Thumbnails)
 
-Im Video-Formular oben unter **Ausgabe** auf **📸 Bild** stellen. Ref-Tabs, Prompts und Batch bleiben wie beim Video, das Ergebnis ist ein PNG in `thumbnail/<Datum>/<Clip-Name>`. „Einstellungen übernehmen“ in der Galerie öffnet wieder das Video-Formular im Bild-Modus.
+Im Video-Formular oben unter **Ausgabe** auf **📸 Bild** stellen. Refs, Ref-Tabs, Prompt-Blöcke, LoRAs und Batch bleiben wie beim Video – ein Clip-Batch lässt sich also direkt als Thumbnail-Batch nehmen. H3 rechnet nur den kürzesten Take (0,1 s, auf das Frame-Raster gerundet), davon wird der erste Frame als PNG nach `thumbnail/<Datum>/<Clip-Name>` gespeichert. RIFE, Ton und Videodatei fallen weg.
 
-**Bild-Modell „H3-Image“ (Standard):** das offizielle [MiniMax-H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image) – ein echtes Bildmodell der H3-Familie (Vorlagen `workflows/MiniMaxH3Image_T2I.json` und `…_Edit.json`, API-Exporte der Comfy-Vorlagen). Braucht ComfyUI ≥ 0.45.
-- Ohne Refs Text-zu-Bild, mit Refs Bild-Edit: die Bilder des Ref-Tabs (bis 16, Audio/Video werden ignoriert) sind `<Picture 1>`, `<Picture 2>` … in Tab-Reihenfolge, je auf 1 MP skaliert.
-- Prompt: Director-Blöcke werden zur Bildbeschreibung (Subject Definitions + Summary + Detailed Description, Dialog-Markup raus, Soundscape/Musik ignoriert). Freier Text geht auch – am besten eine ausführliche englische Beschreibung des ganzen Bildes. Optional „Prompt ausformulieren lassen“ über den Prompt-Erweiterer Qwen3.5 9B (nur wenn auf dem Pod).
-- Bildgröße 4 / 8 / 16 MP im Seitenverhältnis der Video-Auflösung, 32-px-Raster. Fest: 6 Schritte, CFG 1, euler/simple, kein Negativ-Prompt. Video-LoRAs werden nicht benutzt.
-- Download: `setup.sh` lädt auf Pods mit Video `minimax_h3_image_pruned_int8_convrot.safetensors` (21 GB) und `minimax_h3_image_vae_fp16.safetensors` (1,2 GB) mit (`H3_IMAGE=0` überspringt). Der Text-Encoder ist der von H3-Video. Prompt-Erweiterer (7,3 GB) nur mit `H3_IMAGE_PE=1`.
+Der Bild-Modus hat eine **eigene Auflösung**, Standard **nativ 1080p** (1920×1088 – 1080 ist kein Vielfaches von 32), dazu Knöpfe für 9:16, 4:3, 1:1 und Custom. Die Video-Auflösung bleibt davon unberührt. Kein Hochskalieren. In der Galerie öffnet „Einstellungen übernehmen“ wieder das Video-Formular im Bild-Modus.
 
-**Bild-Modell „Video-Take“ (Notlösung):** H3-Video rechnet nur den kürzesten Take (0,1 s) in 1× / 1,5× / 2× der Video-Auflösung, der erste Frame wird gespeichert, optional ×2 geschärft (`2x-AnimeSharpV4_RCAN`).
+(Das offizielle MiniMax-H3-Image wurde ausprobiert und wieder entfernt – die Bilder aus dem Video-Take sahen besser aus.)
 
 ### MiniMax H3: Wie Prompt und Referenzen übergeben werden
 
@@ -276,7 +272,6 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Alles einmal am echten Pod durchtesten (bisher nur gegen die Attrappe `dev/mock-comfy.mjs` gelaufen)
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
-- [ ] H3-Image: erster Lauf auf dem Pod (4090: Zeit/VRAM bei 4 und 16 MP), Refs als <Picture N>, ob der heretic-Text-Encoder auch geht
-- [ ] H3 Bild-Modus „Video-Take“: Schärfe gegenüber Video-Frames, VRAM bei 2×
+- [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

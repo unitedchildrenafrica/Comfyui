@@ -5,7 +5,6 @@ import { withRole } from "./podLink";
 import { getLoraOverrides } from "./loraKinds";
 import { getModelLinks } from "./modelRegistry";
 import { sortByDownload } from "../loraOrder";
-import { H3_IMAGE_PE, H3_IMAGE_UNET, H3_IMAGE_VAE } from "../builders/h3image";
 
 export const H3_REQUIRED_NODES = [
   "MiniMaxH3Director",
@@ -33,26 +32,12 @@ export interface Options {
     unets: string[];
     clips: string[];
     loras: string[];
-    /** Upscale-Modelle auf dem Video-Pod (Bild-Modus: schärfen) */
-    upscalers: string[];
     modes: string[];
     samplers: string[];
     schedulers: string[];
     missingNodes: string[];
     interpolationAvailable: boolean;
     livePreviewAvailable: boolean;
-    /** Offizielles MiniMax-H3-Image auf dem Video-Pod (Bild-Modus) */
-    image: {
-      /** Nodes da (ComfyUI ≥ 0.45) und Modell + VAE heruntergeladen */
-      available: boolean;
-      /** Grund, falls nicht verfügbar */
-      missing: string | null;
-      unets: string[];
-      clips: string[];
-      vaes: string[];
-      /** Prompt-Erweiterer (Qwen3.5 9B), leer = nicht da */
-      peModels: string[];
-    };
   };
   /** Erkennungsmodelle für den ADetailer, z. B. „bbox/face_yolov8m.pt“ */
   detectors: string[];
@@ -92,10 +77,6 @@ const VIDEO_NODES = [
   "BasicScheduler",
   "FrameInterpolationModelLoader",
   "ModelPreviewOverrideKJ",
-  "UpscaleModelLoader",
-  "VAELoader",
-  "MiniMaxH3ImageConditioning",
-  "TextGenerateV2",
   ...H3_REQUIRED_NODES,
 ];
 
@@ -120,16 +101,6 @@ export async function getOptions(): Promise<Options> {
   // Zuletzt heruntergeladene LoRAs zuerst (Zeitpunkt aus der Link-Merkliste), der Rest alphabetisch
   const loras = sortByDownload(comboValues(info.LoraLoader, "lora_name"), Object.values(links));
   const videoLoras = sortByDownload(comboValues(vid.LoraLoader, "lora_name"), Object.values(links));
-  const vidUnets = comboValues(vid.UNETLoader, "unet_name");
-  const vidClips = comboValues(vid.CLIPLoader, "clip_name");
-  const vidVaes = comboValues(vid.VAELoader, "vae_name");
-  const imageUnets = vidUnets.filter((u) => H3_IMAGE_UNET.test(u));
-  const imageVaes = vidVaes.filter((v) => H3_IMAGE_VAE.test(v));
-  const imageMissing = !vid.MiniMaxH3ImageConditioning
-    ? "ComfyUI auf dem Video-Pod ist zu alt (H3-Image braucht 0.45 oder neuer)"
-    : !imageUnets.length || !imageVaes.length
-      ? "MiniMax-H3-Image ist auf dem Video-Pod nicht heruntergeladen"
-      : null;
 
   return {
     checkpoints: comboValues(info.CheckpointLoaderSimple, "ckpt_name"),
@@ -142,24 +113,15 @@ export async function getOptions(): Promise<Options> {
     unets: comboValues(info.UNETLoader, "unet_name"),
     clips: comboValues(info.CLIPLoader, "clip_name"),
     h3: {
-      unets: vidUnets,
-      clips: vidClips,
+      unets: comboValues(vid.UNETLoader, "unet_name"),
+      clips: comboValues(vid.CLIPLoader, "clip_name"),
       loras: videoLoras,
-      upscalers: comboValues(vid.UpscaleModelLoader, "model_name"),
       modes: comboValues(vid.MiniMaxH3Director, "mode"),
       samplers: comboValues(vid.KSamplerSelect, "sampler_name"),
       schedulers: comboValues(vid.BasicScheduler, "scheduler"),
       missingNodes: H3_REQUIRED_NODES.filter((n) => !vid[n]),
       interpolationAvailable: !!vid.FrameInterpolationModelLoader,
       livePreviewAvailable: !!vid.ModelPreviewOverrideKJ,
-      image: {
-        available: !imageMissing,
-        missing: imageMissing,
-        unets: imageUnets,
-        clips: vidClips.filter((c) => /qwen3vl_32b/i.test(c)),
-        vaes: imageVaes,
-        peModels: vid.TextGenerateV2 ? vidClips.filter((c) => H3_IMAGE_PE.test(c)) : [],
-      },
     },
     detectors: comboValues(info.UltralyticsDetectorProvider, "model_name"),
     available: {

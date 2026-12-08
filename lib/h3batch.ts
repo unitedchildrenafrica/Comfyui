@@ -106,17 +106,12 @@ export function parseVideoBatch(
     extra?: H3Ref[] | null;
     /** Tab für Clips ohne Ref-Tab-Zeile (1-basiert, 0 = Tab Extra) */
     defaultTab?: number;
-    /**
-     * Bild-Modus mit H3-Image: Director-Blöcke und freier Text sind beide erlaubt (Blöcke werden zur
-     * Bildbeschreibung), kein Ref-Limit des Directors, keine Dialog-Prüfung
-     */
-    image?: boolean;
   },
 ): { items: VideoBatchItem[]; errors: BatchError[]; skipped: string[] } {
   const items: VideoBatchItem[] = [];
   const errors: BatchError[] = [];
   const skipped: string[] = [];
-  const isRef = opts.mode === "REF2VA" && !opts.image;
+  const isRef = opts.mode === "REF2VA";
   splitVideoBatch(raw).forEach((chunk, i) => {
     const block = i + 1;
     // Reihenfolge egal: „Ref-Tab 3“ / „Dauer 8“ über oder unter „Clip 35“
@@ -153,7 +148,7 @@ export function parseVideoBatch(
     } else if (wanted !== null) {
       refNotes.push(`„${refTabName(wanted)}“ ignoriert – keine Ref-Tabs geladen`);
     }
-    if (isRef || (opts.image && hasBlockHeading(text))) {
+    if (isRef) {
       if (!hasBlockHeading(text)) {
         // Einleitung/Schluss von Claude ohne Prompt → überspringen, aber anzeigen
         skipped.push((name || text).trim().split("\n")[0].slice(0, 60));
@@ -171,7 +166,7 @@ export function parseVideoBatch(
         blocks,
         text: "",
         preview: (blocks.summary || blocks.detailed_description).replace(/\s+/g, " ").slice(0, 90),
-        warnings: opts.image ? refNotes : [...refNotes, ...checkH3Prompt(full, blocks.overall_soundscape, opts.noDialogue)],
+        warnings: [...refNotes, ...checkH3Prompt(full, blocks.overall_soundscape, opts.noDialogue)],
         refTab,
         refs,
         duration: head.duration,
@@ -184,7 +179,7 @@ export function parseVideoBatch(
         blocks: null,
         text,
         preview: text.replace(/\s+/g, " ").trim().slice(0, 90),
-        warnings: opts.image ? refNotes : [...refNotes, ...checkH3Prompt(text, text, opts.noDialogue)],
+        warnings: [...refNotes, ...checkH3Prompt(text, text, opts.noDialogue)],
         refTab,
         refs,
         duration: head.duration,

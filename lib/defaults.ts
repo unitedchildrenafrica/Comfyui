@@ -137,6 +137,18 @@ export const H3_RESOLUTIONS = [
   { label: "3:4 hoch", width: 768, height: 1024 },
 ] as const;
 
+/**
+ * Bild-Modus (Thumbnails): nativ 1080p – kurze Seite 1088, weil H3 im 32-px-Raster rechnet
+ * (1080 ist kein Vielfaches von 32).
+ */
+export const H3_STILL_RESOLUTIONS = [
+  { label: "1080p 16:9", width: 1920, height: 1088 },
+  { label: "1080p 9:16", width: 1088, height: 1920 },
+  { label: "1080p 4:3", width: 1440, height: 1088 },
+  { label: "1080p 1:1", width: 1088, height: 1088 },
+] as const;
+export const H3_STILL_DEFAULT = H3_STILL_RESOLUTIONS[0];
+
 /** Vordefinierte Presets (werden beim ersten Start in DATA_DIR angelegt). */
 export function builtinPresets(): Record<string, ImageSettings> {
   return {

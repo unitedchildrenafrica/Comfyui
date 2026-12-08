@@ -9,10 +9,9 @@ import { PasteButton } from "@/components/PasteButton";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import { useOptions } from "@/hooks/useOptions";
-import { H3_IMAGE_CLIP, H3_IMAGE_DEFAULT_MP, H3_IMAGE_MAX_REFS, H3_IMAGE_MPS, h3ImagePrompt, h3ImageSize } from "@/lib/builders/h3image";
-import { H3_MAX_LORAS, H3_STILL_SCALES, H3_STILL_UPSCALER, h3PromptText, h3StillSize } from "@/lib/builders/h3";
+import { H3_MAX_LORAS, h3PromptText } from "@/lib/builders/h3";
 import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
-import { H3_RESOLUTIONS, defaultH3Settings } from "@/lib/defaults";
+import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, defaultH3Settings } from "@/lib/defaults";
 import { H3_BLOCK_LABELS, checkH3Prompt, emptyBlocks, nextClipName, parseH3Prompt, safeClipName, splitClipName } from "@/lib/h3prompt";
 import { parseVideoBatch } from "@/lib/h3batch";
 import { EXTRA_TAB, refTabName, refTabShort, refWarnings, tagWarnings } from "@/lib/h3refs";
@@ -85,30 +84,14 @@ export function VideoForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobRefs, tabs]);
 
-  const still = !!s.still;
-  const imgOpt = options?.h3.image;
-  // Bild-Modus: offizielles H3-Image, außer der Nutzer hat die Notlösung (kurzer Video-Take) gewählt
-  const imageEngine = still && (s.stillEngine ?? "image") === "image";
-  const imageBlocked = imageEngine && !!imgOpt && !imgOpt.available;
-  // H3-Image nimmt Director-Blöcke genauso (werden zur Bildbeschreibung) – unabhängig vom Video-Modus
-  const isRef = s.mode === "REF2VA" || imageEngine;
-  const inList = (v: string | undefined, list: string[]) => (v && list.includes(v) ? v : undefined);
-  const imageModels = {
-    imageUnet: inList(s.imageUnet, imgOpt?.unets ?? []) ?? imgOpt?.unets.find((u) => /int8/i.test(u)) ?? imgOpt?.unets[0] ?? s.imageUnet ?? "",
-    imageClip:
-      inList(s.imageClip, imgOpt?.clips ?? []) ?? imgOpt?.clips.find((c) => H3_IMAGE_CLIP.test(c)) ?? inList(s.textEncoder, imgOpt?.clips ?? []) ?? imgOpt?.clips[0] ?? s.imageClip ?? "",
-    imageVae: inList(s.imageVae, imgOpt?.vaes ?? []) ?? imgOpt?.vaes[0] ?? s.imageVae ?? "",
-    imagePeModel: imgOpt?.peModels[0] ?? "",
-  };
-  const imageSize = h3ImageSize(s);
+  const isRef = s.mode === "REF2VA";
   const useBlocks = isRef && s.promptInput === "blocks";
   const isBatch = s.promptInput === "batch";
-  const finalPrompt = isBatch ? "" : imageEngine ? h3ImagePrompt(s) : h3PromptText(s);
+  const finalPrompt = isBatch ? "" : h3PromptText(s);
 
   const batch = useMemo(
-    () =>
-      isBatch ? parseVideoBatch(s.batchText ?? "", { mode: s.mode, noDialogue: s.noDialogue, tabs: tabs ?? undefined, extra, defaultTab: activeTab, image: imageEngine }) : null,
-    [isBatch, s.batchText, s.mode, s.noDialogue, tabs, extra, activeTab, imageEngine],
+    () => (isBatch ? parseVideoBatch(s.batchText ?? "", { mode: s.mode, noDialogue: s.noDialogue, tabs: tabs ?? undefined, extra, defaultTab: activeTab }) : null),
+    [isBatch, s.batchText, s.mode, s.noDialogue, tabs, extra, activeTab],
   );
   const batchReady = !!batch && batch.items.length > 0 && !batch.errors.length;
   const batchSeconds = (batch?.items ?? []).map((it) => it.duration ?? s.duration);
@@ -121,14 +104,17 @@ export function VideoForm() {
     const missingTags = isRef ? tagWarnings(finalPrompt, refs) : [];
     return [
       ...(missingTags.length ? [`${missingTags.join(", ")} gibt es in ${refTabName(activeTab)} nicht`] : []),
-      // Dialog/Soundscape spielt fürs Bild keine Rolle
-      ...(imageEngine ? [] : checkH3Prompt(finalPrompt, useBlocks ? s.blocks.overall_soundscape : finalPrompt, s.noDialogue)),
+      ...checkH3Prompt(finalPrompt, useBlocks ? s.blocks.overall_soundscape : finalPrompt, s.noDialogue),
     ];
-  }, [isBatch, isRef, finalPrompt, refs, activeTab, useBlocks, s.blocks.overall_soundscape, s.noDialogue, imageEngine]);
+  }, [isBatch, isRef, finalPrompt, refs, activeTab, useBlocks, s.blocks.overall_soundscape, s.noDialogue]);
   const modes = options?.h3.modes.length ? options.h3.modes : ["REF2VA", "FL2VA", "T2VA", "I2VA", "L2VA"];
   const missing = options?.h3.missingNodes ?? [];
   const resId = H3_RESOLUTIONS.findIndex((r) => r.width === s.width && r.height === s.height);
-  const tooManyImages = !isBatch && refs.filter((r) => r.kind === "image").length > (imageEngine ? H3_IMAGE_MAX_REFS : imageLimit(s.mode));
+  // Bild-Modus: eigene Auflösung, Standard nativ 1080p (die Video-Auflösung bleibt unberührt)
+  const stillW = s.stillWidth ?? H3_STILL_DEFAULT.width;
+  const stillH = s.stillHeight ?? H3_STILL_DEFAULT.height;
+  const stillResId = H3_STILL_RESOLUTIONS.findIndex((r) => r.width === stillW && r.height === stillH);
+  const tooManyImages = !isBatch && refs.filter((r) => r.kind === "image").length > imageLimit(s.mode);
 
   const pasteFull = (raw: string) => {
     // Mehrere Prompts in der Zwischenablage (getrennt durch --- oder „Clip N“) → Batch
@@ -147,7 +133,7 @@ export function VideoForm() {
       setPasteInfo(`Blöcke erkannt und verteilt.${named}`);
     } else {
       set({ fullPrompt: text, promptInput: "full", clipName: name });
-      setPasteInfo(isRef && !imageEngine ? `Keine vollständigen Blöcke erkannt – Text steht unverändert unter „Kompletten Prompt einfügen“.${named}` : name ? named.trim() : null);
+      setPasteInfo(isRef ? `Keine vollständigen Blöcke erkannt – Text steht unverändert unter „Kompletten Prompt einfügen“.${named}` : name ? named.trim() : null);
     }
   };
   /** Ganzer Prompt (evtl. mit Clip-Zeile) statt nur ein Block? */
@@ -166,17 +152,7 @@ export function VideoForm() {
       setFailedInfo([]);
       const res = await api<{ promptIds: string[]; seeds: number[]; batchId?: string; failed?: { name: string; error: string }[] }>("/api/generate/video", {
         method: "POST",
-        json: {
-          settings: {
-            ...s,
-            ...(s.still ? { stillUpscale } : {}),
-            ...(imageEngine ? { stillEngine: "image", ...imageModels } : s.still ? { stillEngine: "video" } : {}),
-            refs,
-            refTab: activeTab,
-            refTabs: tabs ?? undefined,
-            refExtra: extra,
-          },
-        },
+        json: { settings: { ...s, ...(s.still ? { stillWidth: stillW, stillHeight: stillH } : {}), refs, refTab: activeTab, refTabs: tabs ?? undefined, refExtra: extra } },
       });
       setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: s.still ? "image" : "video" });
       if (res.seeds.length) setLastSeed(res.seeds[res.seeds.length - 1]);
@@ -195,11 +171,7 @@ export function VideoForm() {
   };
 
   const o = options;
-  const upscalers = o?.h3.upscalers ?? [];
-  // Standard: Anime-Schärfer, falls auf dem Pod vorhanden – sonst aus
-  const stillUpscale = s.stillUpscale ?? (upscalers.includes(H3_STILL_UPSCALER) ? H3_STILL_UPSCALER : "");
-  const stillSize = h3StillSize(s);
-  const stillFinal = stillUpscale ? { width: stillSize.width * 2, height: stillSize.height * 2 } : stillSize;
+  const still = !!s.still;
   return (
     <main className="page">
       <div className="flex items-center justify-between px-1">
@@ -214,10 +186,10 @@ export function VideoForm() {
       {optError && (optError instanceof ApiError && optError.comfyDown ? <ComfyDown onRetry={reload} /> : <ErrorBox>{optError.message}</ErrorBox>)}
       {missing.length > 0 && <WarnBox>Auf dem Pod fehlen Nodes: {missing.join(", ")}. Video ist deaktiviert, bis ComfyUI-DaSiWa-Nodes installiert ist.</WarnBox>}
 
-      <Section title="Grundeinstellungen" defaultOpen right={imageEngine ? "H3-Image · Bild" : still ? `${s.mode} · Bild` : `${s.mode} · ${s.duration}s`}>
+      <Section title="Grundeinstellungen" defaultOpen right={still ? `${s.mode} · Bild` : `${s.mode} · ${s.duration}s`}>
         <Field
           label="Ausgabe"
-          hint={still ? "Bild-Modus: gleiche Ref-Tabs und Prompts wie beim Video, Ergebnis ist ein PNG im Ordner „thumbnail“." : undefined}
+          hint={still ? "Bild-Modus: gleiche Refs und Prompts, H3 rechnet nur einen ganz kurzen Take in höherer Auflösung und speichert ein PNG (Ordner „thumbnail“)." : undefined}
         >
           <Segmented
             value={still ? "bild" : "video"}
@@ -228,82 +200,63 @@ export function VideoForm() {
             onChange={(v) => set({ still: v === "bild" })}
           />
         </Field>
-        {still && (
-          <Field
-            label="Bild-Modell"
-            hint={
-              imageEngine
-                ? "Offizielles MiniMax-H3-Image: echtes Bildmodell, Refs als <Picture 1> …, nativ bis 16 MP, 6 Schritte."
-                : "Notlösung: H3-Video rechnet nur einen ganz kurzen Take, davon wird der erste Frame gespeichert."
-            }
-          >
-            <Segmented
-              value={imageEngine ? "image" : "video"}
-              options={[
-                { value: "image", label: "H3-Image" },
-                { value: "video", label: "Video-Take" },
-              ]}
-              onChange={(v) => set({ stillEngine: v })}
-            />
-          </Field>
-        )}
-        {imageBlocked && (
-          <WarnBox>
-            {imgOpt?.missing}. Auf dem Pod nachladen mit <code>bash /workspace/setup.sh video</code> (lädt nur, was fehlt) – oder solange „Video-Take“ nehmen.
-          </WarnBox>
-        )}
-        {!imageEngine && (
-          <Field label="Modus">
-            <Select value={s.mode} onChange={(v) => set({ mode: v })} options={modes} />
-          </Field>
-        )}
+        <Field label="Modus">
+          <Select value={s.mode} onChange={(v) => set({ mode: v })} options={modes} />
+        </Field>
         {!still && (
           <Field label="Dauer (Sekunden)" hint={isBatch ? "Im Batch: gilt für Clips ohne eigene Zeile „Dauer 8“." : undefined}>
             <Slider value={s.duration} min={2} max={15} step={1} onChange={(v) => set({ duration: v })} />
           </Field>
         )}
-        <Field
-          label="Auflösung"
-          right={`${s.width}×${s.height}`}
-          hint={resId === -1 && (s.width % 32 !== 0 || s.height % 32 !== 0) ? "H3 rechnet im 32-px-Raster – am besten Vielfache von 32." : "Native 768p wie in ComfyUI (kurze Seite 768 px)."}
-        >
-          <Segmented
-            value={resId}
-            options={[...H3_RESOLUTIONS.map((r, i) => ({ value: i, label: r.label })), { value: -1, label: "Custom" }]}
-            onChange={(i) => (i >= 0 ? set({ width: H3_RESOLUTIONS[i].width, height: H3_RESOLUTIONS[i].height }) : set({ width: s.width + 32 }))}
-          />
-        </Field>
-        {resId === -1 && (
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="Breite">
-              <NumberInput value={s.width} step={32} min={256} max={2048} onChange={(v) => set({ width: v ?? 1024 })} />
-            </Field>
-            <Field label="Höhe">
-              <NumberInput value={s.height} step={32} min={256} max={2048} onChange={(v) => set({ height: v ?? 768 })} />
-            </Field>
-          </div>
-        )}
-        {imageEngine ? (
-          <Field label="Bildgröße" right={`${imageSize.width}×${imageSize.height}`} hint="Seitenverhältnis von oben. 4 MP ist schnell, 16 MP ist die Stärke des Modells (deutlich langsamer, viel VRAM).">
-            <Segmented value={s.imageMp ?? H3_IMAGE_DEFAULT_MP} options={H3_IMAGE_MPS.map((mp) => ({ value: mp, label: `${mp} MP` }))} onChange={(v) => set({ imageMp: v })} />
-          </Field>
-        ) : still ? (
+        {still ? (
           <>
-            <Field label="Bildgröße" right={`${stillSize.width}×${stillSize.height}`} hint="Auflösung oben × Faktor, auf das 32-px-Raster von H3 gerundet. Größer = schärfer, braucht aber mehr VRAM.">
-              <Segmented value={s.stillScale ?? 1.5} options={H3_STILL_SCALES.map((f) => ({ value: f, label: `${f}×` }))} onChange={(v) => set({ stillScale: v })} />
+            <Field label="Auflösung" right={`${stillW}×${stillH}`} hint="Nativ aus H3, ohne Hochskalieren. 1080 ist kein Vielfaches von 32, deshalb 1088.">
+              <Segmented
+                value={stillResId}
+                options={[...H3_STILL_RESOLUTIONS.map((r, i) => ({ value: i, label: r.label })), { value: -1, label: "Custom" }]}
+                onChange={(i) =>
+                  i >= 0 ? set({ stillWidth: H3_STILL_RESOLUTIONS[i].width, stillHeight: H3_STILL_RESOLUTIONS[i].height }) : set({ stillWidth: stillW + 32, stillHeight: stillH })
+                }
+              />
             </Field>
-            <Field
-              label="Schärfen (Upscale ×2)"
-              right={stillUpscale ? `→ ${stillFinal.width}×${stillFinal.height}` : undefined}
-              hint={upscalers.length ? undefined : "Auf dem Video-Pod liegt kein Upscale-Modell."}
-            >
-              <Select value={stillUpscale} onChange={(v) => set({ stillUpscale: v })} options={[{ value: "", label: "Aus" }, ...upscalers.map((u) => ({ value: u, label: u }))]} />
-            </Field>
+            {stillResId === -1 && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Breite">
+                  <NumberInput value={stillW} step={32} min={256} max={2560} onChange={(v) => set({ stillWidth: v ?? H3_STILL_DEFAULT.width })} />
+                </Field>
+                <Field label="Höhe">
+                  <NumberInput value={stillH} step={32} min={256} max={2560} onChange={(v) => set({ stillHeight: v ?? H3_STILL_DEFAULT.height })} />
+                </Field>
+              </div>
+            )}
           </>
         ) : (
-          <Field label="Frame-Rate">
-            <Slider value={s.frameRate} min={8} max={60} step={1} onChange={(v) => set({ frameRate: v })} />
-          </Field>
+          <>
+            <Field
+              label="Auflösung"
+              right={`${s.width}×${s.height}`}
+              hint={resId === -1 && (s.width % 32 !== 0 || s.height % 32 !== 0) ? "H3 rechnet im 32-px-Raster – am besten Vielfache von 32." : "Native 768p wie in ComfyUI (kurze Seite 768 px)."}
+            >
+              <Segmented
+                value={resId}
+                options={[...H3_RESOLUTIONS.map((r, i) => ({ value: i, label: r.label })), { value: -1, label: "Custom" }]}
+                onChange={(i) => (i >= 0 ? set({ width: H3_RESOLUTIONS[i].width, height: H3_RESOLUTIONS[i].height }) : set({ width: s.width + 32 }))}
+              />
+            </Field>
+            {resId === -1 && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Breite">
+                  <NumberInput value={s.width} step={32} min={256} max={2048} onChange={(v) => set({ width: v ?? 1024 })} />
+                </Field>
+                <Field label="Höhe">
+                  <NumberInput value={s.height} step={32} min={256} max={2048} onChange={(v) => set({ height: v ?? 768 })} />
+                </Field>
+              </div>
+            )}
+            <Field label="Frame-Rate">
+              <Slider value={s.frameRate} min={8} max={60} step={1} onChange={(v) => set({ frameRate: v })} />
+            </Field>
+          </>
         )}
       </Section>
 
@@ -460,19 +413,7 @@ export function VideoForm() {
           </button>
         )}
         {pasteInfo && <p className="text-xs text-muted">{pasteInfo}</p>}
-        {imageEngine ? (
-          <>
-            <p className="text-xs text-muted">
-              Fürs Bild zählen Subject Definitions, Summary und Detailed Description (Dialog wird entfernt), Soundscape und Musik werden ignoriert. Freier Text geht auch: eine ausführliche englische
-              Beschreibung des ganzen Bildes, Refs als &lt;Picture 1&gt; …
-            </p>
-            {(imgOpt?.peModels.length ?? 0) > 0 && (
-              <Toggle checked={!!s.imagePe} onChange={(v) => set({ imagePe: v })} label="Prompt ausformulieren lassen (Qwen 9B, dauert länger)" />
-            )}
-          </>
-        ) : (
-          <Toggle checked={s.noDialogue} onChange={(v) => set({ noDialogue: v })} label="Kein Dialog" />
-        )}
+        <Toggle checked={s.noDialogue} onChange={(v) => set({ noDialogue: v })} label="Kein Dialog" />
         {warnings.length > 0 && (
           <WarnBox>
             <ul className="space-y-1">
@@ -537,20 +478,6 @@ export function VideoForm() {
         <RefEditor key={activeTab} mode={s.mode} refs={refs} onChange={(r) => (tabs ? refTabs.update(activeTab, r) : set({ refs: r }))} />
       </Section>
 
-      {imageEngine ? (
-        <Section title="Modelle" right="H3-Image">
-          <Field label="Bild-Modell">
-            <Select value={imageModels.imageUnet} onChange={(v) => set({ imageUnet: v })} options={imgOpt?.unets ?? []} />
-          </Field>
-          <Field label="Text-Encoder">
-            <Select value={imageModels.imageClip} onChange={(v) => set({ imageClip: v })} options={imgOpt?.clips ?? []} />
-          </Field>
-          <Field label="VAE">
-            <Select value={imageModels.imageVae} onChange={(v) => set({ imageVae: v })} options={imgOpt?.vaes ?? []} />
-          </Field>
-          <p className="text-xs text-muted">Video-LoRAs gelten nicht für das Bildmodell und werden hier nicht benutzt.</p>
-        </Section>
-      ) : (
       <Section title="Modelle">
         <Field label="DiT-Modell">
           <Select value={s.ditModel} onChange={(v) => set({ ditModel: v })} options={o?.h3.unets ?? o?.unets ?? []} />
@@ -562,26 +489,19 @@ export function VideoForm() {
           <LoraList loras={s.loras} onChange={(loras) => set({ loras })} available={o?.h3.loras ?? o?.loras ?? []} target="video" use={o?.loraUse} max={H3_MAX_LORAS} onReload={reload} />
         </Field>
       </Section>
-      )}
 
       <Section title="Sampling">
-        {imageEngine ? (
-          <p className="text-xs text-muted">H3-Image ist destilliert: fest 6 Schritte, CFG 1, euler / simple.</p>
-        ) : (
-          <>
-            <Field label="Steps">
-              <Slider value={s.steps} min={1} max={40} onChange={(v) => set({ steps: v })} />
-            </Field>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="Sampler">
-                <Select value={s.sampler} onChange={(v) => set({ sampler: v })} options={samplerOptions(o?.h3.samplers ?? [])} />
-              </Field>
-              <Field label="Scheduler">
-                <Select value={s.scheduler} onChange={(v) => set({ scheduler: v })} options={o?.h3.schedulers ?? []} />
-              </Field>
-            </div>
-          </>
-        )}
+        <Field label="Steps">
+          <Slider value={s.steps} min={1} max={40} onChange={(v) => set({ steps: v })} />
+        </Field>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Sampler">
+            <Select value={s.sampler} onChange={(v) => set({ sampler: v })} options={samplerOptions(o?.h3.samplers ?? [])} />
+          </Field>
+          <Field label="Scheduler">
+            <Select value={s.scheduler} onChange={(v) => set({ scheduler: v })} options={o?.h3.schedulers ?? []} />
+          </Field>
+        </div>
         <Field
           label="Seed"
           hint="Leer = Zufall"
@@ -652,7 +572,7 @@ export function VideoForm() {
         <button
           type="button"
           className="btn btn-primary h-14 w-full text-lg shadow-lg shadow-black/40"
-          disabled={submitting || (isBatch ? !batchReady : !finalPrompt) || (!imageEngine && missing.length > 0) || tooManyImages || imageBlocked}
+          disabled={submitting || (isBatch ? !batchReady : !finalPrompt) || missing.length > 0 || tooManyImages}
           onClick={generate}
         >
           {submitting
@@ -661,10 +581,8 @@ export function VideoForm() {
               ? still
                 ? `Batch generieren – ${batchSeconds.length} Bilder`
                 : batchLabel
-              : imageEngine
-                ? `Bild generieren – ${imageSize.width}×${imageSize.height}`
-                : still
-                ? `Bild generieren – ${stillFinal.width}×${stillFinal.height}`
+              : still
+                ? `Bild generieren – ${stillW}×${stillH}`
                 : `Video generieren – ${s.duration}s`}
         </button>
       </div>

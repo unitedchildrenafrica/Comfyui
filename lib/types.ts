@@ -129,25 +129,9 @@ export interface H3Settings {
    * (H3_STILL_SECONDS) in höherer Auflösung und speichert Bilder (PNG) statt eines Videos.
    */
   still?: boolean;
-  /** Bild-Modus: Auflösung × Faktor gegenüber der Video-Auflösung (Standard 1,5) */
-  stillScale?: number;
-  /** Bild-Modus: Upscale-Modell zum Schärfen (×2), leer = aus */
-  stillUpscale?: string;
-  /**
-   * Bild-Modus: womit gerechnet wird. "image" = offizielles MiniMax-H3-Image (echtes Bildmodell,
-   * Refs als <Picture N>), "video" = Notlösung über den kürzesten Video-Take. Leer = image, wenn auf dem Pod.
-   */
-  stillEngine?: "image" | "video";
-  /** H3-Image: Fläche in Megapixeln (4 / 8 / 16), Seitenverhältnis aus width/height */
-  imageMp?: number;
-  /** H3-Image: Modell (diffusion_models), Text-Encoder, VAE */
-  imageUnet?: string;
-  imageClip?: string;
-  imageVae?: string;
-  /** H3-Image: Prompt über den Prompt-Erweiterer (Qwen3.5 9B) ausformulieren lassen */
-  imagePe?: boolean;
-  /** H3-Image: Datei des Prompt-Erweiterers (vom Formular gesetzt, wenn auf dem Pod) */
-  imagePeModel?: string;
+  /** Bild-Modus: eigene Auflösung (Standard 1920×1088 = natives 1080p im 32-px-Raster) */
+  stillWidth?: number;
+  stillHeight?: number;
   /** Video-Batch: Prompts getrennt durch „---“ oder „Clip N“-Zeilen */
   batchText?: string;
 }

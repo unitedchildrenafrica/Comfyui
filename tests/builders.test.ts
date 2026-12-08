@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildWorkflow as buildWai } from "@/lib/builders/wai";
 import { buildWorkflow as buildAnima } from "@/lib/builders/anima";
-import { H3_STILL_SECONDS, H3_STILL_UPSCALER, buildWorkflow as buildH3, h3StillSize } from "@/lib/builders/h3";
+import { H3_STILL_SECONDS, buildWorkflow as buildH3 } from "@/lib/builders/h3";
 import { KREA2_POSITIVE_NODE, buildWorkflow as buildKrea2 } from "@/lib/builders/krea2";
 import kreaTemplate from "@/workflows/workflow_KREA2_Turbo.json";
 import { validateWorkflow, isRef, type ApiWorkflow } from "@/lib/builders/common";
@@ -202,41 +202,34 @@ describe("H3 builder", () => {
     expect(items[1].trim_end).toBe(4);
   });
 
-  it("Bild-Modus: kürzester Take, größere Auflösung, PNG statt Video", () => {
+  it("Bild-Modus: kürzester Take in eigener Auflösung (1080p), erster Frame als PNG", () => {
     const s = {
       ...defaultH3Settings(),
       still: true,
-      stillScale: 1.5,
-      stillUpscale: H3_STILL_UPSCALER,
+      stillWidth: 1920,
+      stillHeight: 1088,
       clipName: "Clip 7",
       refs: [{ kind: "image" as const, filename: "a.png" }],
     };
     const wf = buildH3({ settings: s, seed: 1 });
     refsOk(wf);
     expect(wf["2730"].inputs.duration).toBe(H3_STILL_SECONDS);
-    // 1024×768 × 1,5 = 1536×1152 (beides schon im 32-px-Raster)
-    expect(wf["2730"].inputs).toMatchObject({ width: 1536, height: 1152 });
-    for (const id of ["2568", "2797", "1512:2714", "1512:2715"]) expect(wf[id]).toBeUndefined();
-    expect(wf["9600"].inputs.model_name).toBe(H3_STILL_UPSCALER);
+    expect(wf["2730"].inputs).toMatchObject({ width: 1920, height: 1088 });
+    for (const id of ["2568", "2797", "1512:2714", "1512:2715", "9600", "9601"]) expect(wf[id]).toBeUndefined();
     expect(wf["9605"]).toMatchObject({ class_type: "ImageFromBatch", inputs: { image: ["1512:2671", 0], batch_index: 0, length: 1 } });
-    expect(wf["9601"].inputs.image).toEqual(["9605", 0]);
-    expect(wf["9610"]).toMatchObject({ class_type: "SaveImage", inputs: { images: ["9601", 0] } });
+    expect(wf["9610"]).toMatchObject({ class_type: "SaveImage", inputs: { images: ["9605", 0] } });
     expect(wf["9610"].inputs.filename_prefix).toMatch(/^thumbnail\/.*\/Clip_7$/);
-    const items = JSON.parse(wf["2730"].inputs.timeline_data as string).items;
-    expect(items).toHaveLength(1);
+    expect(JSON.parse(wf["2730"].inputs.timeline_data as string).items).toHaveLength(1);
   });
 
-  it("Bild-Modus ohne Schärfen und mit ungeradem Faktor bleibt im 32-px-Raster", () => {
-    const s = { ...defaultH3Settings(), still: true, stillScale: 1.5, stillUpscale: "", width: 1376, height: 768, livePreview: false };
+  it("Bild-Modus ohne eigene Auflösung (alte Jobs) nimmt die Video-Auflösung, Video bleibt unberührt", () => {
+    const s = { ...defaultH3Settings(), still: true, width: 1376, height: 768, livePreview: false };
     const wf = buildH3({ settings: s, seed: 1 });
     refsOk(wf);
-    expect(wf["9600"]).toBeUndefined();
-    expect(wf["9610"].inputs.images).toEqual(["9605", 0]);
-    const { width, height } = wf["2730"].inputs as { width: number; height: number };
-    expect(width % 32).toBe(0);
-    expect(height % 32).toBe(0);
-    expect({ width, height }).toEqual(h3StillSize(s));
+    expect(wf["2730"].inputs).toMatchObject({ width: 1376, height: 768 });
     expect(wf["2737"]).toBeUndefined();
+    const video = buildH3({ settings: { ...defaultH3Settings(), stillWidth: 1920, stillHeight: 1088 }, seed: 1 });
+    expect(video["2730"].inputs).toMatchObject({ width: 1024, height: 768 });
   });
 });
 
