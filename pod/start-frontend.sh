@@ -216,9 +216,20 @@ if [ "$AGENT" = 1 ]; then
   fi
   (
     set +e
+    wait_s=3
     while true; do
+      before=$(wc -l < "$LOG_DIR/tunnel.log" 2>/dev/null || echo 0)
       "${TUNNEL_CMD[@]}" >> "$LOG_DIR/tunnel.log" 2>&1 || true
-      sleep 3
+      # Quick Tunnel abgelehnt (429 = zu viele Anfragen von dieser IP): nicht alle 3 s nachfragen –
+      # das hält die Sperre nur aufrecht. Wartezeit verdoppeln (30 s … 10 min), bei Erfolg zurück auf 3 s.
+      if tail -n +"$((before + 1))" "$LOG_DIR/tunnel.log" | grep -q "status 429"; then
+        if [ "$wait_s" -lt 30 ]; then wait_s=30; else wait_s=$((wait_s * 2)); fi
+        [ "$wait_s" -gt 600 ] && wait_s=600
+        echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') Cloudflare 429 – nächster Versuch in ${wait_s} s" >> "$LOG_DIR/tunnel.log"
+      else
+        wait_s=3
+      fi
+      sleep "$wait_s"
     done
   ) </dev/null >/dev/null 2>&1 &
   echo $! > "$RUN_DIR/tunnel.pid"
