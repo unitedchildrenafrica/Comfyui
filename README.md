@@ -251,6 +251,10 @@ Anweisung für Claude, z. B.: *„Schreib in die allererste Zeile nur `Clip <Num
 
 Im Video-Formular unter Prompt **„Batch“** wählen – oder einfach mehrere Prompts auf einmal einfügen, dann schaltet die App selbst um. Getrennt wird an Zeilen mit `---` oder vor jeder Zeile wie `Clip 35`. Einleitungssätze von Claude ohne Prompt werden übersprungen (und angezeigt), kaputte Abschnitte vor dem Start gemeldet. Alle Clips teilen Einstellungen, Referenzen und LoRAs. Jeder Clip wird ein eigener Job und **sofort serverseitig** eingereiht – der Pod arbeitet den Batch auch bei gesperrtem Handy ab. Fortschritt „x / y fertig“ mit Abbrechen wie beim Bild-Batch. Der Wecker klingelt erst, wenn der letzte Clip des Batches fertig ist.
 
+### MiniMax H3: Bilder (Thumbnails)
+
+Im Video-Formular oben unter **Ausgabe** auf **📸 Bild** stellen. Refs, Ref-Tabs, Prompt-Blöcke, LoRAs und Batch bleiben wie beim Video. H3 rechnet dann nur den kürzesten Take (0,1 s, auf das Frame-Raster gerundet), aber in höherer Auflösung (**Bildgröße** 1× / 1,5× / 2× der Video-Auflösung, 32-px-Raster). Davon wird nur der erste Frame behalten, auf Wunsch mit einem Upscale-Modell **×2 geschärft** (Standard `2x-AnimeSharpV4_RCAN`, falls auf dem Pod) und als PNG nach `thumbnail/<Datum>/<Clip-Name>` gespeichert. RIFE, Ton und Videodatei fallen weg. In der Galerie öffnet „Einstellungen übernehmen“ wieder das Video-Formular im Bild-Modus.
+
 ### MiniMax H3: Wie Prompt und Referenzen übergeben werden
 
 Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_director.py`):
@@ -264,5 +268,6 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Alles einmal am echten Pod durchtesten (bisher nur gegen die Attrappe `dev/mock-comfy.mjs` gelaufen)
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
+- [ ] H3 Bild-Modus: Schärfe gegenüber Video-Frames, wie viele Frames der 0,1-s-Take liefert, VRAM bei 2×
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

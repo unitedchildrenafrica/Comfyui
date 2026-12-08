@@ -13,7 +13,7 @@ const NODES = {
   CheckpointLoaderSimple: { ckpt_name: combo(["wai_illustrious_v10.safetensors", "wai_illustrious_v17.safetensors", "ponyDiffusionV6XL.safetensors"]) },
   LoraLoader: { lora_name: combo((process.env.MOCK_LORAS || "detail_slider.safetensors,style_a.safetensors,krea2_nsfw_v2.safetensors,krea2_turbo_nsfw.safetensors").split(",")) },
   VAELoader: { vae_name: combo([...(process.env.MOCK_WAN ? ["wan_2.1_vae.safetensors"] : []), "sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors"]) },
-  UpscaleModelLoader: { model_name: combo(["4x_foolhardy_Remacri.pth", "4x-UltraSharp.pth"]) },
+  UpscaleModelLoader: { model_name: combo(["4x_foolhardy_Remacri.pth", "4x-UltraSharp.pth", "2x-AnimeSharpV4_RCAN.safetensors"]) },
   KSampler: { sampler_name: combo(["euler", "euler_ancestral", "dpmpp_2m"]), scheduler: combo(["normal", "karras", "simple"]) },
   UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "krea2_turbo_fp8_scaled.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors", ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : [])]) },
   CLIPLoader: {
@@ -52,7 +52,7 @@ const NODES = {
 };
 const KNOWN = new Set([
   ...Object.keys(NODES),
-  "CLIPTextEncode", "EmptyLatentImage", "EmptySD3LatentImage", "VAEDecode", "VAEEncode", "ImageScale", "SaveImage", "ImageUpscaleWithModel",
+  "CLIPTextEncode", "EmptyLatentImage", "EmptySD3LatentImage", "VAEDecode", "VAEEncode", "ImageScale", "SaveImage", "ImageUpscaleWithModel", "ImageFromBatch",
   "CLIPSetLastLayer", "ModelSamplingSD3", "FrameInterpolate", "ModelAttentionBackend", "ComfyMathExpression", "ModelPatchTorchSettings",
   "VAEDecodeAudio", "BasicGuider", "SamplerCustomAdvanced", "ConditioningZeroOut", "LoadImage",
 ]);
@@ -90,7 +90,13 @@ function outputsFor(prompt) {
   const out = {};
   for (const [id, n] of Object.entries(prompt)) {
     if (n.class_type === "SaveImage") {
-      const prefix = String(n.inputs.filename_prefix);
+      // wie folder_paths.compute_vars in ComfyUI
+      const d = new Date();
+      const p2 = (v) => String(v).padStart(2, "0");
+      const prefix = String(n.inputs.filename_prefix)
+        .replace(/%year%/g, String(d.getFullYear()))
+        .replace(/%month%/g, p2(d.getMonth() + 1))
+        .replace(/%day%/g, p2(d.getDate()));
       const sub = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/")) : "";
       const base = prefix.split("/").pop();
       const filename = `${base}_${String(++counter).padStart(5, "0")}_.png`;

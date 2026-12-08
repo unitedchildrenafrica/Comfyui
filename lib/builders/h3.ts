@@ -49,13 +49,26 @@ export function timelineItems(s: H3Settings) {
     });
 }
 
-/** Thumbnail-Modus: so lang ist der gerechnete Clip (kürzeste erlaubte Dauer, damit es schnell geht) */
-export const H3_STILL_SECONDS = 2;
-/** Thumbnail-Modus: diese Stellen des Clips werden als Bild gespeichert (Anteil der Länge) */
-export const H3_STILL_PICKS = [0.25, 0.5, 0.75, 1] as const;
+/**
+ * Bild-Modus (Thumbnails): H3 rechnet nur den kürzesten möglichen Take (der Director rundet auf
+ * sein Frame-Raster, das ergibt 1 bzw. sehr wenige Bilder) – kein Clip, keine Bewegung. Die
+ * Rechenzeit geht dafür in eine höhere Auflösung.
+ */
+export const H3_STILL_SECONDS = 0.1;
+/** Bild-Modus: Faktoren für die Auflösung gegenüber der Video-Auflösung */
+export const H3_STILL_SCALES = [1, 1.5, 2] as const;
+/** Bild-Modus: Standard-Schärfer, falls auf dem Pod vorhanden */
+export const H3_STILL_UPSCALER = "2x-AnimeSharpV4_RCAN.safetensors";
+
+/** Bildgröße im Bild-Modus (32er-Raster wie H3) */
+export function h3StillSize(s: Pick<H3Settings, "width" | "height" | "stillScale">) {
+  const f = s.stillScale ?? 1.5;
+  const r = (v: number) => Math.max(256, Math.round((v * f) / 32) * 32);
+  return { width: r(s.width), height: r(s.height) };
+}
 
 export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflow {
-  const s = input.still ? { ...input, duration: H3_STILL_SECONDS } : input;
+  const s = input.still ? { ...input, ...h3StillSize(input), duration: H3_STILL_SECONDS } : input;
   const wf = clone(template) as unknown as ApiWorkflow;
   const prompt = h3PromptText(s);
 
@@ -120,19 +133,19 @@ export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflo
       removeNodes(wf, ["2737"]);
       node(wf, "1512:2592").inputs.model = ["2678", 0];
     }
-    const frames = s.duration * s.frameRate;
-    const clip = safeClipName(s.clipName ?? "") || "thumbnail";
-    H3_STILL_PICKS.forEach((p, i) => {
-      // ImageFromBatch begrenzt den Index selbst auf das letzte Bild – 1 = letztes Bild
-      wf[`950${i}`] = {
-        class_type: "ImageFromBatch",
-        inputs: { image: ["1512:2671", 0], batch_index: Math.max(0, Math.round(frames * p) - (p === 1 ? 0 : 1)), length: 1 },
-      };
-      wf[`951${i}`] = {
-        class_type: "SaveImage",
-        inputs: { images: [`950${i}`, 0], filename_prefix: `thumbnail/%date:yyyy-MM-dd%/${clip}` },
-      };
-    });
+    // Der Take hat je nach Frame-Raster ein paar fast gleiche Frames – nur den ersten behalten
+    // (bei H3 der sauberste, weil er im Latent allein steht)
+    wf["9605"] = { class_type: "ImageFromBatch", inputs: { image: ["1512:2671", 0], batch_index: 0, length: 1 } };
+    let images: [string, number] = ["9605", 0];
+    if (s.stillUpscale) {
+      // optional schärfen: Upscale-Modell (z. B. 2x-AnimeSharpV4) auf jedes Bild
+      wf["9600"] = { class_type: "UpscaleModelLoader", inputs: { model_name: s.stillUpscale } };
+      wf["9601"] = { class_type: "ImageUpscaleWithModel", inputs: { upscale_model: ["9600", 0], image: images } };
+      images = ["9601", 0];
+    }
+    const clip = safeClipName(s.clipName ?? "") || "bild";
+    // SaveImage löst nur %year%/%month%/%day% serverseitig auf (%date:…% kann nur das ComfyUI-Frontend)
+    wf["9610"] = { class_type: "SaveImage", inputs: { images, filename_prefix: `thumbnail/%year%-%month%-%day%/${clip}` } };
     return assertValid(wf);
   }
 

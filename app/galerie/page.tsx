@@ -585,7 +585,7 @@ export default function GalleryPage() {
               type="button"
               className="btn btn-primary"
               disabled={!current.hasSettings}
-              onClick={() => router.push(`/${current.generator === "wan" ? "animieren" : current.kind === "video" ? "video" : "bild"}?from=${current.promptId}`)}
+              onClick={() => router.push(`/${current.generator === "wan" ? "animieren" : current.kind === "video" || current.generator === "h3" ? "video" : "bild"}?from=${current.promptId}`)}
             >
               Einstellungen übernehmen
             </button>

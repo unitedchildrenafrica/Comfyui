@@ -32,6 +32,8 @@ export interface Options {
     unets: string[];
     clips: string[];
     loras: string[];
+    /** Upscale-Modelle auf dem Video-Pod (Bild-Modus: schärfen) */
+    upscalers: string[];
     modes: string[];
     samplers: string[];
     schedulers: string[];
@@ -77,6 +79,7 @@ const VIDEO_NODES = [
   "BasicScheduler",
   "FrameInterpolationModelLoader",
   "ModelPreviewOverrideKJ",
+  "UpscaleModelLoader",
   ...H3_REQUIRED_NODES,
 ];
 
@@ -116,6 +119,7 @@ export async function getOptions(): Promise<Options> {
       unets: comboValues(vid.UNETLoader, "unet_name"),
       clips: comboValues(vid.CLIPLoader, "clip_name"),
       loras: videoLoras,
+      upscalers: comboValues(vid.UpscaleModelLoader, "model_name"),
       modes: comboValues(vid.MiniMaxH3Director, "mode"),
       samplers: comboValues(vid.KSamplerSelect, "sampler_name"),
       schedulers: comboValues(vid.BasicScheduler, "scheduler"),

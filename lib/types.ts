@@ -125,10 +125,14 @@ export interface H3Settings {
   /** Clip-Name für die Datei (z. B. „Clip 35“ → Clip_35_00001.mp4), leer = Datum/Uhrzeit */
   clipName?: string;
   /**
-   * Thumbnail-Modus: H3 rechnet nur einen kurzen Clip (H3_STILL_SECONDS) mit denselben Refs und
-   * Prompts und speichert daraus einzelne Bilder statt eines Videos.
+   * Bild-Modus (Thumbnails): gleiche Refs und Prompts, aber H3 rechnet nur den kürzesten Take
+   * (H3_STILL_SECONDS) in höherer Auflösung und speichert Bilder (PNG) statt eines Videos.
    */
   still?: boolean;
+  /** Bild-Modus: Auflösung × Faktor gegenüber der Video-Auflösung (Standard 1,5) */
+  stillScale?: number;
+  /** Bild-Modus: Upscale-Modell zum Schärfen (×2), leer = aus */
+  stillUpscale?: string;
   /** Video-Batch: Prompts getrennt durch „---“ oder „Clip N“-Zeilen */
   batchText?: string;
 }

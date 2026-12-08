@@ -280,7 +280,8 @@ async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: st
   if (missing.length) throw new Error(`Modell fehlt auf dem Pod: ${missing.map((m) => m.name).join(", ")}`);
 
   const batchId = group.length > 1 ? randomUUID().replace(/-/g, "").slice(0, 16) : undefined;
-  const kind = group[0].kind;
+  // H3 im Bild-Modus hat kind "image" – entscheidend ist der Generator
+  const kind = group[0].generator === "h3" ? "video" : "image";
   // Bild: Shift-Node und ADetailer einmal pro Set vom Pod holen (Einstellungen sind im Set gleich)
   const first = remapped[0].settings;
   const shiftNode = kind === "image" ? await imageShiftNode(first as ImageSettings) : null;

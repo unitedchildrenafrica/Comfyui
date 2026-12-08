@@ -9,7 +9,7 @@ import { PasteButton } from "@/components/PasteButton";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import { useOptions } from "@/hooks/useOptions";
-import { H3_MAX_LORAS, h3PromptText } from "@/lib/builders/h3";
+import { H3_MAX_LORAS, H3_STILL_SCALES, H3_STILL_UPSCALER, h3PromptText, h3StillSize } from "@/lib/builders/h3";
 import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
 import { H3_RESOLUTIONS, defaultH3Settings } from "@/lib/defaults";
 import { H3_BLOCK_LABELS, checkH3Prompt, emptyBlocks, nextClipName, parseH3Prompt, safeClipName, splitClipName } from "@/lib/h3prompt";
@@ -56,7 +56,7 @@ export function VideoForm() {
     if (from)
       api<{ job: JobRecord | null }>(`/api/jobs/${from}`)
         .then(({ job }) => {
-          if (job?.kind !== "video") return;
+          if (job?.generator !== "h3") return;
           const js = job.settings as H3Settings;
           setS((cur) => ({ ...defaultH3Settings(), ...js, refTab: cur.refTab, seed: job.seed }));
           setJobRefs(js.refs ?? []);
@@ -148,9 +148,9 @@ export function VideoForm() {
       setFailedInfo([]);
       const res = await api<{ promptIds: string[]; seeds: number[]; batchId?: string; failed?: { name: string; error: string }[] }>("/api/generate/video", {
         method: "POST",
-        json: { settings: { ...s, refs, refTab: activeTab, refTabs: tabs ?? undefined, refExtra: extra } },
+        json: { settings: { ...s, ...(s.still ? { stillUpscale } : {}), refs, refTab: activeTab, refTabs: tabs ?? undefined, refExtra: extra } },
       });
-      setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: "video" });
+      setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: s.still ? "image" : "video" });
       if (res.seeds.length) setLastSeed(res.seeds[res.seeds.length - 1]);
       setFailedInfo((res.failed ?? []).map((f) => `${f.name}: ${f.error}`));
     } catch (err) {
@@ -167,6 +167,12 @@ export function VideoForm() {
   };
 
   const o = options;
+  const still = !!s.still;
+  const upscalers = o?.h3.upscalers ?? [];
+  // Standard: Anime-Schärfer, falls auf dem Pod vorhanden – sonst aus
+  const stillUpscale = s.stillUpscale ?? (upscalers.includes(H3_STILL_UPSCALER) ? H3_STILL_UPSCALER : "");
+  const stillSize = h3StillSize(s);
+  const stillFinal = stillUpscale ? { width: stillSize.width * 2, height: stillSize.height * 2 } : stillSize;
   return (
     <main className="page">
       <div className="flex items-center justify-between px-1">
@@ -181,13 +187,28 @@ export function VideoForm() {
       {optError && (optError instanceof ApiError && optError.comfyDown ? <ComfyDown onRetry={reload} /> : <ErrorBox>{optError.message}</ErrorBox>)}
       {missing.length > 0 && <WarnBox>Auf dem Pod fehlen Nodes: {missing.join(", ")}. Video ist deaktiviert, bis ComfyUI-DaSiWa-Nodes installiert ist.</WarnBox>}
 
-      <Section title="Grundeinstellungen" defaultOpen right={`${s.mode} · ${s.duration}s`}>
+      <Section title="Grundeinstellungen" defaultOpen right={still ? `${s.mode} · Bild` : `${s.mode} · ${s.duration}s`}>
+        <Field
+          label="Ausgabe"
+          hint={still ? "Bild-Modus: gleiche Refs und Prompts, H3 rechnet nur einen ganz kurzen Take in höherer Auflösung und speichert ein PNG (Ordner „thumbnail“)." : undefined}
+        >
+          <Segmented
+            value={still ? "bild" : "video"}
+            options={[
+              { value: "video", label: "🎬 Video" },
+              { value: "bild", label: "📸 Bild" },
+            ]}
+            onChange={(v) => set({ still: v === "bild" })}
+          />
+        </Field>
         <Field label="Modus">
           <Select value={s.mode} onChange={(v) => set({ mode: v })} options={modes} />
         </Field>
-        <Field label="Dauer (Sekunden)" hint={isBatch ? "Im Batch: gilt für Clips ohne eigene Zeile „Dauer 8“." : undefined}>
-          <Slider value={s.duration} min={2} max={15} step={1} onChange={(v) => set({ duration: v })} />
-        </Field>
+        {!still && (
+          <Field label="Dauer (Sekunden)" hint={isBatch ? "Im Batch: gilt für Clips ohne eigene Zeile „Dauer 8“." : undefined}>
+            <Slider value={s.duration} min={2} max={15} step={1} onChange={(v) => set({ duration: v })} />
+          </Field>
+        )}
         <Field
           label="Auflösung"
           right={`${s.width}×${s.height}`}
@@ -209,9 +230,24 @@ export function VideoForm() {
             </Field>
           </div>
         )}
-        <Field label="Frame-Rate">
-          <Slider value={s.frameRate} min={8} max={60} step={1} onChange={(v) => set({ frameRate: v })} />
-        </Field>
+        {still ? (
+          <>
+            <Field label="Bildgröße" right={`${stillSize.width}×${stillSize.height}`} hint="Auflösung oben × Faktor, auf das 32-px-Raster von H3 gerundet. Größer = schärfer, braucht aber mehr VRAM.">
+              <Segmented value={s.stillScale ?? 1.5} options={H3_STILL_SCALES.map((f) => ({ value: f, label: `${f}×` }))} onChange={(v) => set({ stillScale: v })} />
+            </Field>
+            <Field
+              label="Schärfen (Upscale ×2)"
+              right={stillUpscale ? `→ ${stillFinal.width}×${stillFinal.height}` : undefined}
+              hint={upscalers.length ? undefined : "Auf dem Video-Pod liegt kein Upscale-Modell."}
+            >
+              <Select value={stillUpscale} onChange={(v) => set({ stillUpscale: v })} options={[{ value: "", label: "Aus" }, ...upscalers.map((u) => ({ value: u, label: u }))]} />
+            </Field>
+          </>
+        ) : (
+          <Field label="Frame-Rate">
+            <Slider value={s.frameRate} min={8} max={60} step={1} onChange={(v) => set({ frameRate: v })} />
+          </Field>
+        )}
       </Section>
 
       <section className="card space-y-3 p-4">
@@ -471,31 +507,33 @@ export function VideoForm() {
         </Field>
       </Section>
 
-      <Section title="Ausgabe">
-        <Toggle
-          checked={s.interpolation}
-          onChange={(v) => set({ interpolation: v })}
-          label="Frame-Interpolation (RIFE ×2)"
-          disabled={o ? !o.h3.interpolationAvailable : false}
-        />
-        <Toggle checked={s.livePreview} onChange={(v) => set({ livePreview: v })} label="Live-Vorschau" disabled={o ? !o.h3.livePreviewAvailable : false} />
-        <Field
-          label="Format"
-          hint={s.videoCodec === "Auto" ? "AV1 ist kleiner, lässt sich am iPhone aber nicht in „Fotos“ sichern." : "H.264 – läuft überall und lässt sich am iPhone in „Fotos“ sichern."}
-        >
-          <Segmented
-            value={s.videoCodec ?? "H.264"}
-            options={[
-              { value: "H.264", label: "iPhone (H.264)" },
-              { value: "Auto", label: "Auto (AV1)" },
-            ]}
-            onChange={(v) => set({ videoCodec: v })}
+      {!still && (
+        <Section title="Ausgabe">
+          <Toggle
+            checked={s.interpolation}
+            onChange={(v) => set({ interpolation: v })}
+            label="Frame-Interpolation (RIFE ×2)"
+            disabled={o ? !o.h3.interpolationAvailable : false}
           />
-        </Field>
-        <Field label="Video-Qualität (CRF, kleiner = besser)">
-          <Slider value={s.quality} min={10} max={40} onChange={(v) => set({ quality: v })} />
-        </Field>
-      </Section>
+          <Toggle checked={s.livePreview} onChange={(v) => set({ livePreview: v })} label="Live-Vorschau" disabled={o ? !o.h3.livePreviewAvailable : false} />
+          <Field
+            label="Format"
+            hint={s.videoCodec === "Auto" ? "AV1 ist kleiner, lässt sich am iPhone aber nicht in „Fotos“ sichern." : "H.264 – läuft überall und lässt sich am iPhone in „Fotos“ sichern."}
+          >
+            <Segmented
+              value={s.videoCodec ?? "H.264"}
+              options={[
+                { value: "H.264", label: "iPhone (H.264)" },
+                { value: "Auto", label: "Auto (AV1)" },
+              ]}
+              onChange={(v) => set({ videoCodec: v })}
+            />
+          </Field>
+          <Field label="Video-Qualität (CRF, kleiner = besser)">
+            <Slider value={s.quality} min={10} max={40} onChange={(v) => set({ quality: v })} />
+          </Field>
+        </Section>
+      )}
 
       {s.mode === "REF2VA" && !isBatch && refWarnings(refs).length > 0 && (
         <WarnBox>Referenzen in {refTabShort(activeTab)} prüfen (sonst bricht der Job ab): {refWarnings(refs).join(" ")}</WarnBox>
@@ -530,8 +568,12 @@ export function VideoForm() {
           {submitting
             ? "Wird eingereiht …"
             : isBatch
-              ? batchLabel
-              : `Video generieren – ${s.duration}s`}
+              ? still
+                ? `Batch generieren – ${batchSeconds.length} Bilder`
+                : batchLabel
+              : still
+                ? `Bild generieren – ${stillFinal.width}×${stillFinal.height}`
+                : `Video generieren – ${s.duration}s`}
         </button>
       </div>
     </main>
