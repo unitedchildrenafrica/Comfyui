@@ -49,7 +49,13 @@ export function timelineItems(s: H3Settings) {
     });
 }
 
-export function buildWorkflow({ settings: s, seed }: H3JobInput): ApiWorkflow {
+/** Thumbnail-Modus: so lang ist der gerechnete Clip (kürzeste erlaubte Dauer, damit es schnell geht) */
+export const H3_STILL_SECONDS = 2;
+/** Thumbnail-Modus: diese Stellen des Clips werden als Bild gespeichert (Anteil der Länge) */
+export const H3_STILL_PICKS = [0.25, 0.5, 0.75, 1] as const;
+
+export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflow {
+  const s = input.still ? { ...input, duration: H3_STILL_SECONDS } : input;
   const wf = clone(template) as unknown as ApiWorkflow;
   const prompt = h3PromptText(s);
 
@@ -106,6 +112,29 @@ export function buildWorkflow({ settings: s, seed }: H3JobInput): ApiWorkflow {
       : { on: true, lora: "None", str: 1, vs: 1, as: 1 };
   });
   node(wf, "2678").inputs.stack_data = JSON.stringify(slots);
+
+  if (s.still) {
+    // Kein Video: RIFE, Ton, Video-Datei und Continuity-Publish (braucht die Video-Datei) fallen weg.
+    removeNodes(wf, ["1512:2714", "1512:2715", "1512:2717", "1512:2782", "2568", "2797"]);
+    if (!s.livePreview) {
+      removeNodes(wf, ["2737"]);
+      node(wf, "1512:2592").inputs.model = ["2678", 0];
+    }
+    const frames = s.duration * s.frameRate;
+    const clip = safeClipName(s.clipName ?? "") || "thumbnail";
+    H3_STILL_PICKS.forEach((p, i) => {
+      // ImageFromBatch begrenzt den Index selbst auf das letzte Bild – 1 = letztes Bild
+      wf[`950${i}`] = {
+        class_type: "ImageFromBatch",
+        inputs: { image: ["1512:2671", 0], batch_index: Math.max(0, Math.round(frames * p) - (p === 1 ? 0 : 1)), length: 1 },
+      };
+      wf[`951${i}`] = {
+        class_type: "SaveImage",
+        inputs: { images: [`950${i}`, 0], filename_prefix: `thumbnail/%date:yyyy-MM-dd%/${clip}` },
+      };
+    });
+    return assertValid(wf);
+  }
 
   if (!s.interpolation) {
     removeNodes(wf, ["1512:2714", "1512:2715"]);

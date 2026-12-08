@@ -124,6 +124,11 @@ export interface H3Settings {
   refExtra?: H3Ref[] | null;
   /** Clip-Name für die Datei (z. B. „Clip 35“ → Clip_35_00001.mp4), leer = Datum/Uhrzeit */
   clipName?: string;
+  /**
+   * Thumbnail-Modus: H3 rechnet nur einen kurzen Clip (H3_STILL_SECONDS) mit denselben Refs und
+   * Prompts und speichert daraus einzelne Bilder statt eines Videos.
+   */
+  still?: boolean;
   /** Video-Batch: Prompts getrennt durch „---“ oder „Clip N“-Zeilen */
   batchText?: string;
 }

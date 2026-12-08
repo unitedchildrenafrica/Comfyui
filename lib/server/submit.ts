@@ -162,7 +162,7 @@ async function submitVideoJobHere(input: H3Settings) {
   await saveJob({
     promptId,
     podId: podHere(),
-    kind: "video",
+    kind: settings.still ? "image" : "video",
     generator: "h3",
     settings,
     seed,
@@ -212,7 +212,7 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
       await saveJob({
         promptId,
         podId: podHere(),
-        kind: "video",
+        kind: itemSettings.still ? "image" : "video",
         generator: "h3",
         settings: itemSettings,
         seed,
