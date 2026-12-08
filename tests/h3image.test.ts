@@ -112,3 +112,21 @@ describe("H3-Image builder", () => {
     expect(() => buildWorkflow({ settings: settings({ imageUnet: "" }), seed: 1 })).toThrow(/Modell/);
   });
 });
+
+describe("Thumbnail-Anleitung (docs/thumbnail-prompts.md)", () => {
+  it("das Beispiel ergibt zwei Bilder mit Clip-Namen und Ref-Tab", async () => {
+    const fs = await import("node:fs");
+    const doc = fs.readFileSync("docs/thumbnail-prompts.md", "utf8");
+    const example = doc.split("Beispiel:")[1].match(/```\n([\s\S]*?)\n```/)![1];
+    const tabs = [[{ kind: "image" as const, filename: "a.png" }], [{ kind: "image" as const, filename: "b.png" }, { kind: "image" as const, filename: "c.png" }]];
+    const r = parseVideoBatch(example, { mode: "REF2VA", noDialogue: true, image: true, tabs, defaultTab: 1 });
+    expect(r.errors).toEqual([]);
+    expect(r.items.map((i) => [i.name, i.refTab])).toEqual([
+      ["Clip 12", 2],
+      ["Clip 13", 1],
+    ]);
+    expect(r.items[0].text.startsWith("A cinematic photographic still")).toBe(true);
+    // Clip 13 nutzt <Picture 2> – Tab 1 hat nur ein Bild → Hinweis
+    expect(r.items[1].warnings.join(" ")).toMatch(/Picture 2/);
+  });
+});
