@@ -21,6 +21,11 @@
 MODE="${1:-alles}"
 case "$MODE" in bilder|video|alles) ;; *) echo "Aufruf: bash setup.sh bilder|video|alles"; exit 1 ;; esac
 want() { [ "$MODE" = alles ] || [ "$MODE" = "$1" ]; }
+# Was der Pod kann (für Server und Speicher-Profil). Zweiter Lauf mit anderem Modus – erst „video“,
+# dann „bilder“ nachladen – heißt: der Pod kann danach beides. Geladen wird trotzdem nur $MODE.
+PREV_KIND=$(cat /workspace/.pod-kind 2>/dev/null || true)
+KIND="$MODE"
+case "$PREV_KIND" in bilder|video|alles) [ "$PREV_KIND" != "$MODE" ] && KIND=alles ;; esac
 
 C="${COMFY_DIR:-/workspace/ComfyUI}"
 P=/venv/main/bin/python; [ -x "$P" ] || P=$(command -v python3)
@@ -70,7 +75,7 @@ if [ "${SKIP_FRONTEND:-0}" != 1 ]; then
   if [ -f "$START" ]; then
     # setsid: eigene Sitzung – überlebt das Schließen des Terminals
     # POD_KIND: der Server verteilt bei zwei Pods Bilder an den „bilder“-Pod, Videos an den anderen
-    POD_KIND="$MODE" COMFY_URL="http://127.0.0.1:$PORT" WAIT_FOR_COMFY=0 PF_DETACHED=1 setsid nohup bash "$START" > "$LOG_DIR/start-frontend.log" 2>&1 < /dev/null &
+    POD_KIND="$KIND" COMFY_URL="http://127.0.0.1:$PORT" WAIT_FOR_COMFY=0 PF_DETACHED=1 setsid nohup bash "$START" > "$LOG_DIR/start-frontend.log" 2>&1 < /dev/null &
   fi
 fi
 
@@ -79,7 +84,7 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader
 Q=$(awk '{print $1" "$2}' /sys/fs/cgroup/cpu.max 2>/dev/null)
 if [ -n "$Q" ] && [ "${Q%% *}" != "max" ]; then VCPU=$(( ${Q%% *} / ${Q##* } )); else VCPU=$(nproc); fi
 THREADS=$(( VCPU > 2 ? VCPU - 1 : 1 ))
-echo ">> Modus $MODE | vCPUs $VCPU → Threads $THREADS"
+echo ">> Modus $MODE (Pod kann: $KIND) | vCPUs $VCPU → Threads $THREADS"
 
 # bilder inkl. Krea 2 (~17 GB: UNet 12,2 + Text-Encoder 4,9)
 NEED=75; want video && NEED=90; [ "$MODE" = alles ] && NEED=160
@@ -298,7 +303,7 @@ RAM_GB=$(awk '/MemTotal/ {print int($2/1048576)}' /proc/meminfo)
 LIMIT=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
 [ "$LIMIT" != max ] && [ "$LIMIT" -gt 0 ] 2>/dev/null && RAM_GB=$(( LIMIT / 1073741824 ))
 DEFAULT_PROFILE=bild
-if [ "$MODE" != bilder ]; then DEFAULT_PROFILE=video; fi
+if [ "$KIND" != bilder ]; then DEFAULT_PROFILE=video; fi
 echo ">> RAM ${RAM_GB} GB → Speicher-Profil $DEFAULT_PROFILE"
 DEFAULT_SAGE=""; [ "${SAGE:-0}" = 1 ] && DEFAULT_SAGE=sage
 cat > /workspace/start_comfy.sh << EOF
@@ -313,7 +318,7 @@ case "\$PROFILE" in
          # Laden hing nach einem Abbruch beim nächsten Job fest; SDXL braucht es nicht.
          # NICHT bei Pods mit Video: H3 passt nicht komplett ins VRAM und bricht ohne dynamisches
          # Laden sofort mit „out of memory“ ab.
-         [ "$MODE" = bilder ] && grep -q -- "--disable-dynamic-vram" "$C/comfy/cli_args.py" 2>/dev/null && MEM="\$MEM --disable-dynamic-vram" ;;
+         [ "$KIND" = bilder ] && grep -q -- "--disable-dynamic-vram" "$C/comfy/cli_args.py" 2>/dev/null && MEM="\$MEM --disable-dynamic-vram" ;;
 esac
 if [ "\$SAGE" = sage ]; then
   if $P -c "import sageattention" 2>/dev/null; then MEM="\$MEM --use-sage-attention"; PROFILE="\$PROFILE + SageAttention"
