@@ -6,7 +6,10 @@ import {
   ANIMATE_MIN_SECONDS,
   ANIMATE_QUALITIES,
   RIFE_MODEL,
+  NAG_DEFAULT,
+  NAG_MAX,
   WAN_FILES,
+  WAN_NAG_NODE,
   WAN_REQUIRED_NODES,
   activeWanLoras,
   cleanUrl,
@@ -29,19 +32,21 @@ export interface AnimateStatus {
   loras: string[];
   /** RIFE-Modell für Zwischenbilder (null = keine Interpolation möglich) */
   interpModel: string | null;
+  /** WanVideoNAG (KJNodes) vorhanden – für „Mund ruhig“ */
+  nag: boolean;
 }
 
 /** Was auf dem Video-Pod für „Animieren“ fehlt – Modelle laden wir bei Bedarf nach */
 export function animateStatus(): Promise<AnimateStatus> {
   return withRole("video", async () => {
-    const names = [...new Set<string>([...WAN_REQUIRED_NODES, "LoraLoader", "FrameInterpolationModelLoader", "FrameInterpolate"])];
+    const names = [...new Set<string>([...WAN_REQUIRED_NODES, "LoraLoader", "FrameInterpolationModelLoader", "FrameInterpolate", WAN_NAG_NODE])];
     const infos = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await getNodeInfo(n)] as const)));
     const missingNodes = WAN_REQUIRED_NODES.filter((n) => !infos[n]);
     const missingFiles = WAN_FILES.filter((f) => !comboValues(infos[f.node] ?? null, f.field).includes(f.filename)).map((f) => f.filename);
     const loras = comboValues(infos.LoraLoaderModelOnly ?? infos.LoraLoader ?? null, "lora_name");
     const rife = infos.FrameInterpolate ? comboValues(infos.FrameInterpolationModelLoader ?? null, "model_name") : [];
     const interpModel = rife.includes(RIFE_MODEL) ? RIFE_MODEL : (rife.find((m) => /rife/i.test(m)) ?? null);
-    return { missingNodes, missingFiles, loras, interpModel };
+    return { missingNodes, missingFiles, loras, interpModel, nag: !!infos[WAN_NAG_NODE] };
   });
 }
 
@@ -66,8 +71,9 @@ function cleanSettings(s: AnimateSettings): AnimateSettings {
     gif: s.gif !== false,
     moreMotion: s.moreMotion === true,
     interpolate: s.interpolate === true,
-    interpMultiplier: Number(s.interpMultiplier) === 3 ? 3 : 2,
+    interpMultiplier: 2,
     quietMouth: s.quietMouth === true,
+    nagScale: num(s.nagScale, 0, NAG_MAX, NAG_DEFAULT),
     name: safeAnimateName(s.name ?? ""),
   };
 }
@@ -95,7 +101,7 @@ export function submitAnimateJob(input: AnimateSettings) {
     const seed = settings.seed ?? randomSeed();
     const date = new Date().toISOString().slice(0, 10);
     const prefix = `animieren/${date}/${settings.name || "clip"}`;
-    const wf = buildWorkflow({ settings, seed, prefix, interpModel: status.interpModel });
+    const wf = buildWorkflow({ settings, seed, prefix, interpModel: status.interpModel, nag: status.nag });
     const promptId = await queuePrompt(wf, getClientId());
     registerPromptNodes(promptId, wf);
     await saveJob({

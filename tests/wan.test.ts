@@ -71,30 +71,30 @@ describe("Wan-Builder", () => {
     expect(wf["8"].inputs.model).toEqual(["6", 0]);
   });
 
-  it("Mehr Bewegung: zwei Schritte ohne Lightning vor High und Low", () => {
+  it("Mehr Bewegung: ein Schritt ohne Lightning (CFG 2) vor High und Low", () => {
     const wf = buildWorkflow({
       settings: base({ moreMotion: true, loras: [{ high: "a_high.safetensors", low: "a_low.safetensors", strength: 0.8, enabled: true }] }),
       seed: 9,
       prefix: "a/b",
     });
     refsOk(wf);
-    // ohne Lightning: Motion-LoRA direkt auf dem High-Noise-Modell, eigener Shift, echtes CFG
+    // ohne Lightning: Motion-LoRA direkt auf dem High-Noise-Modell, eigener Shift
     expect(wf["9300"].inputs).toMatchObject({ lora_name: "a_high.safetensors", strength_model: 0.8, model: ["1", 0] });
     expect(wf["9310"].inputs).toMatchObject({ shift: 5, model: ["9300", 0] });
     expect(wf["9311"].inputs).toMatchObject({
       add_noise: "enable",
       noise_seed: 9,
-      steps: 6,
-      cfg: 3.5,
+      steps: 5,
+      cfg: 2,
       start_at_step: 0,
-      end_at_step: 2,
+      end_at_step: 1,
       return_with_leftover_noise: "enable",
       model: ["9310", 0],
       latent_image: ["12", 2],
     });
     // danach Lightning wie gewohnt, ohne neues Rauschen
-    expect(wf["13"].inputs).toMatchObject({ add_noise: "disable", steps: 6, start_at_step: 2, end_at_step: 4, cfg: 1, latent_image: ["9311", 0], model: ["7", 0] });
-    expect(wf["14"].inputs).toMatchObject({ steps: 6, start_at_step: 4, latent_image: ["13", 0] });
+    expect(wf["13"].inputs).toMatchObject({ add_noise: "disable", steps: 5, start_at_step: 1, end_at_step: 3, cfg: 1, latent_image: ["9311", 0] });
+    expect(wf["14"].inputs).toMatchObject({ steps: 5, start_at_step: 3, latent_image: ["13", 0] });
   });
 
   it("ohne Mehr Bewegung bleibt es beim Zwei-Sampler-Workflow", () => {
@@ -104,21 +104,53 @@ describe("Wan-Builder", () => {
     expect(wf["13"].inputs).toMatchObject({ add_noise: "enable", steps: 4, start_at_step: 0, end_at_step: 2, latent_image: ["12", 2] });
   });
 
-  it("RIFE ×3 (Standard): 48 fps", () => {
+  it("Standard: Lightning 1022, kein Mehr-Bewegung-Sampler, RIFE ×2", () => {
     const wf = buildWorkflow({ settings: base(), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
     refsOk(wf);
-    expect(wf["9401"].inputs.multiplier).toBe(3);
-    expect(wf["16"].inputs.frame_rate).toBe(48);
-    expect(wf["18"].inputs.frame_rate).toBe(48);
+    expect(wf["5"].inputs.lora_name).toBe("wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors");
+    expect(wf["6"].inputs.lora_name).toBe("wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors");
+    expect(wf["9311"]).toBeUndefined();
+    expect(wf["9401"].inputs.multiplier).toBe(2);
+    expect(wf["16"].inputs.frame_rate).toBe(32);
   });
 
-  it("Mund ruhig: Satz am Prompt, Begriffe im Negativ-Prompt", () => {
-    const on = buildWorkflow({ settings: base({ quietMouth: true }), seed: 1, prefix: "a/b" });
-    expect(on["9"].inputs.text).toBe("she waves at the camera. The mouth stays closed and still, no talking, no lip movement.");
-    expect(on["10"].inputs.text).toMatch(/，说话.*talking, speaking/);
-    const off = buildWorkflow({ settings: base({ quietMouth: false }), seed: 1, prefix: "a/b" });
+  it("alte Jobs mit RIFE ×3 bleiben bei 48 fps", () => {
+    const wf = buildWorkflow({ settings: base({ interpMultiplier: 3 }), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
+    expect(wf["9401"].inputs.multiplier).toBe(3);
+    expect(wf["16"].inputs.frame_rate).toBe(48);
+  });
+
+  it("Mund ruhig mit NAG: NAG-Nodes vor beiden Lightning-Samplern, Mund-Begriffe im Negativ-Prompt", () => {
+    const wf = buildWorkflow({ settings: base({ quietMouth: true, nagScale: 15 }), seed: 1, prefix: "a/b", nag: true });
+    refsOk(wf);
+    expect(wf["9"].inputs.text).toBe("she waves at the camera. The lips stay gently closed and relaxed the whole time, calm steady breathing through the nose.");
+    expect(wf["10"].inputs.text).toMatch(/，说话.*lip sync, open mouth$/);
+    expect(wf["9500"]).toMatchObject({ class_type: "WanVideoNAG", inputs: { model: ["7", 0], conditioning: ["10", 0], nag_scale: 15, nag_alpha: 0.25, nag_tau: 2.5, input_type: "default", inplace: false } });
+    expect(wf["9501"].inputs).toMatchObject({ model: ["8", 0], conditioning: ["10", 0] });
+    expect(wf["13"].inputs.model).toEqual(["9500", 0]);
+    expect(wf["14"].inputs.model).toEqual(["9501", 0]);
+  });
+
+  it("Mund ruhig mit NAG und Mehr Bewegung: der Vorab-Sampler bleibt ohne NAG", () => {
+    const wf = buildWorkflow({ settings: base({ quietMouth: true, moreMotion: true }), seed: 1, prefix: "a/b", nag: true });
+    refsOk(wf);
+    expect(wf["9311"].inputs.model).toEqual(["9310", 0]);
+    expect(wf["13"].inputs.model).toEqual(["9500", 0]);
+  });
+
+  it("Mund ruhig ohne NAG auf dem Pod: nur Prompt, Sampler direkt am Shift", () => {
+    const wf = buildWorkflow({ settings: base({ quietMouth: true }), seed: 1, prefix: "a/b", nag: false });
+    refsOk(wf);
+    expect(wf["9500"]).toBeUndefined();
+    expect(wf["13"].inputs.model).toEqual(["7", 0]);
+    expect(wf["9"].inputs.text).toMatch(/lips stay gently closed/);
+  });
+
+  it("Mund ruhig aus: weder Satz noch Begriffe noch NAG", () => {
+    const off = buildWorkflow({ settings: base({ quietMouth: false }), seed: 1, prefix: "a/b", nag: true });
     expect(off["9"].inputs.text).toBe("she waves at the camera");
     expect(off["10"].inputs.text).not.toMatch(/talking/);
+    expect(off["9500"]).toBeUndefined();
   });
 
   it("RIFE ×2: Zwischenbilder für MP4 und GIF, 32 fps (alte Jobs ohne Faktor)", () => {

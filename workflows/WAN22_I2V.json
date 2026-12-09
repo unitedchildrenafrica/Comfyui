@@ -20,12 +20,12 @@
     "_meta": { "title": "VAE" }
   },
   "5": {
-    "inputs": { "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "strength_model": 1, "model": ["1", 0] },
+    "inputs": { "lora_name": "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors", "strength_model": 1, "model": ["1", 0] },
     "class_type": "LoraLoaderModelOnly",
     "_meta": { "title": "Lightning High" }
   },
   "6": {
-    "inputs": { "lora_name": "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors", "strength_model": 1, "model": ["2", 0] },
+    "inputs": { "lora_name": "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors", "strength_model": 1, "model": ["2", 0] },
     "class_type": "LoraLoaderModelOnly",
     "_meta": { "title": "Lightning Low" }
   },

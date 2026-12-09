@@ -1,5 +1,5 @@
 import template from "@/workflows/WAN22_I2V.json";
-import { ANIMATE_FPS, MOTION_CFG, MOTION_STEPS, QUIET_MOUTH_NEGATIVE, withQuietMouth, type AnimateSettings, activeWanLoras, animateFrames, animateSize, gifSize, stepSplit } from "../animate";
+import { ANIMATE_FPS, MOTION_CFG, MOTION_STEPS, NAG_DEFAULT, NAG_MAX, QUIET_MOUTH_NEGATIVE, WAN_NAG_NODE, withQuietMouth, type AnimateSettings, activeWanLoras, animateFrames, animateSize, gifSize, stepSplit } from "../animate";
 import { type ApiWorkflow, type Ref, assertValid, clone, node, removeNodes } from "./common";
 
 export interface WanJobInput {
@@ -9,6 +9,8 @@ export interface WanJobInput {
   prefix: string;
   /** RIFE-Modell auf dem Pod; ohne bleibt es bei 16 fps, auch wenn interpolate an ist */
   interpModel?: string | null;
+  /** WanVideoNAG (KJNodes) vorhanden – ohne wirkt „Mund ruhig“ nur über den Prompt */
+  nag?: boolean;
 }
 
 /**
@@ -16,7 +18,7 @@ export interface WanJobInput {
  * Low-Noise-Modell den Rest. Motion-LoRAs hängen als Kette hinter den Lightning-LoRAs
  * (Node 5 bzw. 6) und vor dem Shift (Node 7 bzw. 8).
  */
-export function buildWorkflow({ settings: s, seed, prefix, interpModel }: WanJobInput): ApiWorkflow {
+export function buildWorkflow({ settings: s, seed, prefix, interpModel, nag }: WanJobInput): ApiWorkflow {
   const wf = clone(template) as unknown as ApiWorkflow;
 
   node(wf, "9").inputs.text = s.quietMouth ? withQuietMouth(s.prompt) : s.prompt.trim();
@@ -58,6 +60,19 @@ export function buildWorkflow({ settings: s, seed, prefix, interpModel }: WanJob
   });
   node(wf, "7").inputs.model = high;
   node(wf, "8").inputs.model = low;
+
+  // Mund ruhig: NAG macht den Negativ-Prompt (Node 10, mit Mund-Begriffen) auch bei CFG 1 wirksam
+  if (s.quietMouth && nag) {
+    const scale = Math.min(NAG_MAX, Math.max(0, Number(s.nagScale ?? NAG_DEFAULT)));
+    for (const [id, shiftId, sampler, side] of [["9500", "7", "13", "High"], ["9501", "8", "14", "Low"]] as const) {
+      wf[id] = {
+        class_type: WAN_NAG_NODE,
+        inputs: { model: [shiftId, 0], conditioning: ["10", 0], nag_scale: scale, nag_alpha: 0.25, nag_tau: 2.5, input_type: "default", inplace: false },
+        _meta: { title: `NAG ${side}` },
+      };
+      node(wf, sampler).inputs.model = [id, 0];
+    }
+  }
 
   if (pre) {
     // High-Noise ohne Lightning: Motion-LoRAs direkt auf Node 1, eigener Shift, echtes CFG

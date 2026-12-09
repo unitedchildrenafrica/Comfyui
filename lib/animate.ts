@@ -6,6 +6,9 @@ import type { ModelType } from "./modelLinks";
 
 const HF22 = "https://huggingface.co/Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files";
 const HF21 = "https://huggingface.co/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/main/split_files";
+const LIGHTX2V = "https://huggingface.co/lightx2v/Wan2.2-Distill-Loras/resolve/main";
+/** alte Lightning-v1-Dateien – liegen evtl. noch auf dem Pod, gehören nicht in die Motion-LoRA-Liste */
+const OLD_LIGHTNING = ["wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors"];
 
 export interface WanFile {
   filename: string;
@@ -51,19 +54,21 @@ export const WAN_FILES: WanFile[] = [
     node: "VAELoader",
     field: "vae_name",
   },
+  // Lightning „1022“ (Oktober-Version von lightx2v): behält deutlich mehr natürliche Bewegung als
+  // die alte v1, die für den Zeitlupen-/Steif-Effekt bekannt ist. Immer als Paar.
   {
-    filename: "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+    filename: "wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors",
     type: "lora",
-    url: `${HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors`,
-    sizeBytes: 1.3e9,
+    url: `${LIGHTX2V}/wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors`,
+    sizeBytes: 0.64e9,
     node: "LoraLoaderModelOnly",
     field: "lora_name",
   },
   {
-    filename: "wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+    filename: "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors",
     type: "lora",
-    url: `${HF22}/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors`,
-    sizeBytes: 1.3e9,
+    url: `${LIGHTX2V}/wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors`,
+    sizeBytes: 0.74e9,
     node: "LoraLoaderModelOnly",
     field: "lora_name",
   },
@@ -72,6 +77,9 @@ export const WAN_FILES: WanFile[] = [
 export const WAN_TOTAL_GB = Math.round(WAN_FILES.reduce((a, f) => a + f.sizeBytes, 0) / 1e9);
 
 /** Node-Klassen, ohne die der Workflow nicht läuft */
+/** optional: macht den Negativ-Prompt bei CFG 1 wirksam (ComfyUI-KJNodes) */
+export const WAN_NAG_NODE = "WanVideoNAG";
+
 export const WAN_REQUIRED_NODES = [
   "WanImageToVideo",
   "UNETLoader",
@@ -85,7 +93,7 @@ export const WAN_REQUIRED_NODES = [
 ] as const;
 
 /** Lightning-LoRAs gehören zum Grundgerüst und tauchen nicht in der LoRA-Auswahl auf */
-export const isBaseWanLora = (name: string) => WAN_FILES.some((f) => f.type === "lora" && f.filename === name);
+export const isBaseWanLora = (name: string) => OLD_LIGHTNING.includes(name) || WAN_FILES.some((f) => f.type === "lora" && f.filename === name);
 
 /**
  * Motion-LoRA für Wan 2.2: meist zwei Dateien (High-Noise und Low-Noise). Eine Seite darf
@@ -143,13 +151,15 @@ export interface AnimateSettings {
   moreMotion?: boolean;
   /** RIFE: Zwischenbilder rechnen, 16 → 32/48 fps (flüssiger, kostet kaum Zeit) */
   interpolate?: boolean;
-  /** RIFE-Faktor: 2 = 32 fps, 3 = 48 fps (fehlt bei alten Jobs → 2) */
+  /** RIFE-Faktor: 2 = 32 fps (Standard), 3 = 48 fps (nur alte Jobs – ×3 „schwimmt“ eher) */
   interpMultiplier?: number;
   /**
-   * Mund ruhig: Wan lässt Figuren gern reden. Hängt einen Satz an den Prompt (wirkt immer) und
-   * Begriffe an den Negativ-Prompt (wirkt nur bei „Mehr Bewegung“, sonst ist CFG 1).
+   * Mund ruhig: Wan lässt Figuren gern reden. NAG (WanVideoNAG aus KJNodes) macht den Negativ-Prompt
+   * mit den Mund-Begriffen auch bei CFG 1 (Lightning) wirksam; dazu ein ruhiger Lippen-Satz im Prompt.
    */
   quietMouth?: boolean;
+  /** NAG-Stärke 0–20 (Standard 11; über ~20 Artefakte) */
+  nagScale?: number;
   /** Dateiname (ohne Endung), leer = „clip“ */
   name: string;
 }
@@ -175,10 +185,11 @@ export function defaultAnimateSettings(): AnimateSettings {
     steps: 4,
     seed: null,
     gif: true,
-    moreMotion: true,
+    moreMotion: false,
     interpolate: true,
-    interpMultiplier: 3,
+    interpMultiplier: 2,
     quietMouth: true,
+    nagScale: NAG_DEFAULT,
     name: "",
   };
 }
@@ -210,11 +221,13 @@ export function animateFrames(seconds: number) {
 export const ANIMATE_SMOOTH = [
   { value: "1", label: "Aus (16 fps)" },
   { value: "2", label: "32 fps" },
-  { value: "3", label: "48 fps" },
 ] as const;
 
-export const QUIET_MOUTH_POSITIVE = "The mouth stays closed and still, no talking, no lip movement.";
-export const QUIET_MOUTH_NEGATIVE = "说话，嘴巴动，张嘴说话，talking, speaking, lip movement, moving mouth, lip sync";
+/** positiv formuliert – Wörter wie „talking“ im positiven Prompt lösen eher Sprechen aus */
+export const QUIET_MOUTH_POSITIVE = "The lips stay gently closed and relaxed the whole time, calm steady breathing through the nose.";
+export const QUIET_MOUTH_NEGATIVE = "说话，讲话，嘴在动，嘴巴动，张嘴说话，对口型，talking, speaking, mouth moving, lip movement, lip sync, open mouth";
+export const NAG_DEFAULT = 11;
+export const NAG_MAX = 20;
 
 /** Prompt mit angehängtem „Mund ruhig“-Satz */
 export function withQuietMouth(prompt: string) {
@@ -224,8 +237,9 @@ export function withQuietMouth(prompt: string) {
 }
 
 /** Schritte ohne Lightning bei „Mehr Bewegung“ (CFG > 1, vor den Lightning-Schritten) */
-export const MOTION_STEPS = 2;
-export const MOTION_CFG = 3.5;
+// Mit 2 Schritten bei CFG 3.5 wurde es zu hektisch; mit Lightning 1022 reicht 1 Schritt bei CFG 2
+export const MOTION_STEPS = 1;
+export const MOTION_CFG = 2;
 
 /** Lightning-Schritte auf High-/Low-Noise aufteilen (erste Hälfte High) */
 export function stepSplit(steps: number) {

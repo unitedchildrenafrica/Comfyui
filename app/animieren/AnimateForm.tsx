@@ -17,6 +17,8 @@ import {
   type WanLora,
   animateSize,
   ANIMATE_SMOOTH,
+  NAG_DEFAULT,
+  NAG_MAX,
   defaultAnimateSettings,
   activeWanLoras,
   isBaseWanLora,
@@ -102,6 +104,9 @@ export function AnimateForm() {
   useEffect(() => {
     const stored = loadLocal<{ s: AnimateSettings; lastSeed: number | null }>(STORAGE_KEY, { s: defaultAnimateSettings(), lastSeed: null });
     const restored = { ...defaultAnimateSettings(), ...stored.s };
+    // Gespeichert vor Lightning 1022 + NAG (kein nagScale): „Mehr Bewegung“ war dort zu hektisch,
+    // 48 fps „schwamm“ – einmalig auf die neuen Standards setzen
+    if (stored.s.nagScale === undefined) Object.assign(restored, { moreMotion: false, interpMultiplier: 2 });
     setS(restored);
     setLastSeed(stored.lastSeed);
     if (restored.image) setPreview(viewUrl(splitName(restored.image)));
@@ -487,7 +492,10 @@ export function AnimateForm() {
       </Section>
 
       <Section title="Bewegung" defaultOpen>
-        <Field label="Prompt" hint="Was im Clip passiert (Englisch funktioniert am besten). Kommt aus der Vorlage und lässt sich hier anpassen.">
+        <Field
+          label="Prompt"
+          hint="Englisch. Bewegung mit Tempo beschreiben (slowly, gently, smooth continuous motion). Nicht: says, speaks, sings, laughs, whispers – das lässt sie reden. Ausdruck über Augen und Kopf („soft smile with closed lips“)."
+        >
           <textarea className="input min-h-28" value={s.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="Bewegung beschreiben …" />
         </Field>
         <div className="space-y-3">
@@ -581,15 +589,15 @@ export function AnimateForm() {
           checked={s.moreMotion !== false}
           onChange={(v) => set({ moreMotion: v })}
           label="Mehr Bewegung"
-          hint="Die ersten Schritte ohne Lightning: lebendigere, natürlichere Bewegung statt steif und zäh. Dauert etwa doppelt so lange."
+          hint="Ein Schritt ohne Lightning vorab. Nur einschalten, wenn die Bewegung zu steif oder wie Zeitlupe wirkt. Etwas langsamer."
         />
         <Field
           label="Flüssigkeit (RIFE)"
-          hint={status && !status.interpModel ? "RIFE fehlt auf dem Pod (kommt mit Setup „video“) – bleibt bei 16 fps." : "Rechnet Zwischenbilder, kostet kaum Zeit. 48 fps macht das GIF größer."}
+          hint={status && !status.interpModel ? "RIFE fehlt auf dem Pod (kommt mit Setup „video“) – bleibt bei 16 fps." : "Rechnet Zwischenbilder, kostet kaum Zeit."}
         >
           {(!status || status.interpModel) && (
             <Segmented
-              value={s.interpolate === false ? "1" : String(s.interpMultiplier ?? 3)}
+              value={s.interpolate === false ? "1" : "2"}
               options={ANIMATE_SMOOTH.map((o) => ({ value: o.value, label: o.label }))}
               onChange={(v) => set(v === "1" ? { interpolate: false } : { interpolate: true, interpMultiplier: Number(v) })}
             />
@@ -599,8 +607,17 @@ export function AnimateForm() {
           checked={s.quietMouth !== false}
           onChange={(v) => set({ quietMouth: v })}
           label="Mund ruhig (nicht reden)"
-          hint="Hängt an den Prompt an, dass der Mund geschlossen bleibt. Aus, wenn sie z. B. lächeln oder etwas sagen soll."
+          hint={
+            status && !status.nag
+              ? "NAG (KJNodes) fehlt auf dem Pod – wirkt dann nur über den Prompt (Setup „video“ installiert KJNodes)."
+              : "NAG macht den Negativ-Prompt auch mit Lightning wirksam, dazu ein ruhiger Lippen-Satz im Prompt. Aus, wenn sie etwas sagen soll."
+          }
         />
+        {s.quietMouth !== false && (!status || status.nag) && (
+          <Field label="NAG-Stärke" right={String(s.nagScale ?? NAG_DEFAULT)} hint="Mund bewegt sich noch → höher (z. B. 15). Über ~20 gibt es Artefakte.">
+            <Slider value={s.nagScale ?? NAG_DEFAULT} min={0} max={NAG_MAX} onChange={(v) => set({ nagScale: v })} />
+          </Field>
+        )}
         <Field label="Schritte" hint="4 = Lightning-Standard (schnell). Mehr Schritte nur, wenn es unsauber aussieht.">
           <Slider value={s.steps} min={2} max={10} onChange={(v) => set({ steps: v })} />
         </Field>
