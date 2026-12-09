@@ -146,6 +146,80 @@ want bilder && mkdir -p ComfyUI-Inspire-Pack/prompts && touch ComfyUI-Inspire-Pa
 # Frontend nochmal festhalten, falls ein Node-Paket es hochgezogen hat
 $P -m pip install -q "comfyui-frontend-package==$FRONTEND_VERSION"
 
+# Speicher-Modus pro Job: ComfyUI läuft auf Video-Pods mit --disable-smart-memory (schnell für Videos,
+# das große Modell bekommt das ganze VRAM). Damit würde aber jedes Bild Checkpoint, CLIP, VAE und
+# Upscaler bei jedem Schritt neu in die Grafikkarte laden (~30 s statt ~11 s). Diese kleine Erweiterung
+# schaltet Smart Memory für Bild-Jobs wieder ein und vor dem ersten Video-Job wieder aus.
+mkdir -p "$C/custom_nodes/pod-memory-mode"
+cat > "$C/custom_nodes/pod-memory-mode/__init__.py" << 'PYEOF'
+"""Pod-Frontend: Speicher-Modus pro Job (siehe pod/setup.sh)."""
+import functools
+import logging
+
+import comfy.model_management as mm
+import execution
+from comfy.cli_args import args
+
+VIDEO_NODES = {"MiniMaxH3Director", "WanImageToVideo", "VHS_VideoCombine", "DaSiWa_EnhancedVideoCombine"}
+# Nur aktiv, wenn ComfyUI mit --disable-smart-memory gestartet wurde (Video-Profil)
+ACTIVE = bool(getattr(mm, "DISABLE_SMART_MEMORY", False))
+_state = {"video": None}
+
+
+def _is_video(prompt):
+    try:
+        return any(isinstance(n, dict) and n.get("class_type") in VIDEO_NODES for n in prompt.values())
+    except Exception:
+        return False
+
+
+def _apply(prompt):
+    if not ACTIVE:
+        return
+    video = _is_video(prompt)
+    if video == _state["video"]:
+        return
+    if video and _state["video"] is False:
+        # Von Bildern auf Video: Grafikkarte räumen, damit das Video-Modell das ganze VRAM bekommt
+        mm.unload_all_models()
+        mm.soft_empty_cache()
+    mm.DISABLE_SMART_MEMORY = video
+    args.disable_smart_memory = video
+    _state["video"] = video
+    logging.info("[pod-memory] %s", "Video-Job: Smart Memory aus" if video else "Bild-Job: Smart Memory an")
+
+
+def _safe_apply(prompt):
+    try:
+        _apply(prompt)
+    except Exception as e:  # nie einen Job wegen dieser Erweiterung scheitern lassen
+        logging.warning("[pod-memory] %s", e)
+
+
+_PE = execution.PromptExecutor
+if hasattr(_PE, "execute"):
+    _orig = _PE.execute
+
+    @functools.wraps(_orig)
+    def execute(self, prompt, *a, **kw):
+        _safe_apply(prompt)
+        return _orig(self, prompt, *a, **kw)
+
+    _PE.execute = execute
+if hasattr(_PE, "execute_async"):
+    _orig_async = _PE.execute_async
+
+    @functools.wraps(_orig_async)
+    async def execute_async(self, prompt, *a, **kw):
+        _safe_apply(prompt)
+        return await _orig_async(self, prompt, *a, **kw)
+
+    _PE.execute_async = execute_async
+
+logging.info("[pod-memory] geladen (%s)", "aktiv" if ACTIVE else "inaktiv, ComfyUI läuft ohne --disable-smart-memory")
+NODE_CLASS_MAPPINGS = {}
+PYEOF
+
 H=$C/custom_nodes/ComfyUI-DaSiWa-Nodes/nodes/helper_pyav_video.py
 if want video; then
   step "5. x264-Patch (schnelleres Encoding)"
@@ -292,7 +366,8 @@ $P -m pip install -q "sageattention==1.0.6" 2>/dev/null && $P -c "import sageatt
 
 step "8. ComfyUI starten (Port $PORT)"
 # Speicher-Profil:
-#   „video“ = vor jedem Job die Grafikkarte räumen, nichts cachen (wie im ursprünglichen H3-Skript).
+#   „video“ = Modelle aggressiv aus der Grafikkarte räumen (--disable-smart-memory), aber nur bei
+#             Video-Jobs: Bild-Jobs bekommen über custom_nodes/pod-memory-mode Smart Memory zurück.
 #             Auf der 4090 (24 GB) das schnelle Profil für Videos: Das H3-Modell bekommt das ganze VRAM,
 #             statt bei jedem Sampling-Step Teile über PCIe nachzuladen. Gemessen: 13-s-Clip mit
 #             „bild“ ~21 min, auf Pods mit „video“ früher ~11 min.
@@ -312,7 +387,9 @@ cat > /workspace/start_comfy.sh << EOF
 PROFILE="\${1:-$DEFAULT_PROFILE}"
 SAGE="\${2-$DEFAULT_SAGE}"
 case "\$PROFILE" in
-  video) MEM="--disable-smart-memory --cache-none --reserve-vram 1.0" ;;
+  # Kein --cache-none mehr: ComfyUIs Standard (--cache-ram) räumt bei knappem RAM selbst auf,
+  # und pod-memory-mode (custom_nodes) schaltet für Bild-Jobs Smart Memory wieder ein.
+  video) MEM="--disable-smart-memory --reserve-vram 1.0" ;;
   *)     PROFILE=bild; MEM="--reserve-vram 1.0"
          # Reiner Bild-Pod: klassisch laden (Modell bleibt ganz in der Grafikkarte). Das dynamische
          # Laden hing nach einem Abbruch beim nächsten Job fest; SDXL braucht es nicht.
