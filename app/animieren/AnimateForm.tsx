@@ -16,6 +16,7 @@ import {
   WAN_TOTAL_GB,
   type WanLora,
   animateSize,
+  ANIMATE_SMOOTH,
   defaultAnimateSettings,
   activeWanLoras,
   isBaseWanLora,
@@ -582,12 +583,23 @@ export function AnimateForm() {
           label="Mehr Bewegung"
           hint="Die ersten Schritte ohne Lightning: lebendigere, natürlichere Bewegung statt steif und zäh. Dauert etwa doppelt so lange."
         />
+        <Field
+          label="Flüssigkeit (RIFE)"
+          hint={status && !status.interpModel ? "RIFE fehlt auf dem Pod (kommt mit Setup „video“) – bleibt bei 16 fps." : "Rechnet Zwischenbilder, kostet kaum Zeit. 48 fps macht das GIF größer."}
+        >
+          {(!status || status.interpModel) && (
+            <Segmented
+              value={s.interpolate === false ? "1" : String(s.interpMultiplier ?? 3)}
+              options={ANIMATE_SMOOTH.map((o) => ({ value: o.value, label: o.label }))}
+              onChange={(v) => set(v === "1" ? { interpolate: false } : { interpolate: true, interpMultiplier: Number(v) })}
+            />
+          )}
+        </Field>
         <Toggle
-          checked={s.interpolate !== false && !!status?.interpModel}
-          disabled={!!status && !status.interpModel}
-          onChange={(v) => set({ interpolate: v })}
-          label="Flüssiger (RIFE ×2, 32 fps)"
-          hint={status && !status.interpModel ? "RIFE fehlt auf dem Pod (kommt mit Setup „video“)." : "Rechnet Zwischenbilder, kostet kaum Zeit."}
+          checked={s.quietMouth !== false}
+          onChange={(v) => set({ quietMouth: v })}
+          label="Mund ruhig (nicht reden)"
+          hint="Hängt an den Prompt an, dass der Mund geschlossen bleibt. Aus, wenn sie z. B. lächeln oder etwas sagen soll."
         />
         <Field label="Schritte" hint="4 = Lightning-Standard (schnell). Mehr Schritte nur, wenn es unsauber aussieht.">
           <Slider value={s.steps} min={2} max={10} onChange={(v) => set({ steps: v })} />

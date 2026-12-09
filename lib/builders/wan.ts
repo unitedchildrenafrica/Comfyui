@@ -1,5 +1,5 @@
 import template from "@/workflows/WAN22_I2V.json";
-import { ANIMATE_FPS, MOTION_CFG, MOTION_STEPS, type AnimateSettings, activeWanLoras, animateFrames, animateSize, gifSize, stepSplit } from "../animate";
+import { ANIMATE_FPS, MOTION_CFG, MOTION_STEPS, QUIET_MOUTH_NEGATIVE, withQuietMouth, type AnimateSettings, activeWanLoras, animateFrames, animateSize, gifSize, stepSplit } from "../animate";
 import { type ApiWorkflow, type Ref, assertValid, clone, node, removeNodes } from "./common";
 
 export interface WanJobInput {
@@ -19,7 +19,8 @@ export interface WanJobInput {
 export function buildWorkflow({ settings: s, seed, prefix, interpModel }: WanJobInput): ApiWorkflow {
   const wf = clone(template) as unknown as ApiWorkflow;
 
-  node(wf, "9").inputs.text = s.prompt.trim();
+  node(wf, "9").inputs.text = s.quietMouth ? withQuietMouth(s.prompt) : s.prompt.trim();
+  if (s.quietMouth) node(wf, "10").inputs.text = `${node(wf, "10").inputs.text}，${QUIET_MOUTH_NEGATIVE}`;
   node(wf, "11").inputs.image = s.image;
 
   const { width, height } = animateSize(s.imageWidth, s.imageHeight, s.quality);
@@ -88,14 +89,15 @@ export function buildWorkflow({ settings: s, seed, prefix, interpModel }: WanJob
     Object.assign(node(wf, "13").inputs, { add_noise: "disable", latent_image: ["9311", 0] });
   }
 
-  // RIFE ×2: Zwischenbilder für MP4 und GIF
+  // RIFE ×2/×3: Zwischenbilder für MP4 und GIF
   let frames: Ref = ["15", 0];
   let fps = ANIMATE_FPS;
   if (s.interpolate && interpModel) {
     wf["9400"] = { class_type: "FrameInterpolationModelLoader", inputs: { model_name: interpModel }, _meta: { title: "RIFE laden" } };
-    wf["9401"] = { class_type: "FrameInterpolate", inputs: { multiplier: 2, interp_model: ["9400", 0], images: frames }, _meta: { title: "RIFE ×2" } };
+    const mult = s.interpMultiplier === 3 ? 3 : 2;
+    wf["9401"] = { class_type: "FrameInterpolate", inputs: { multiplier: mult, interp_model: ["9400", 0], images: frames }, _meta: { title: `RIFE ×${mult}` } };
     frames = ["9401", 0];
-    fps = ANIMATE_FPS * 2;
+    fps = ANIMATE_FPS * mult;
   }
   node(wf, "16").inputs.images = frames;
   node(wf, "17").inputs.image = frames;

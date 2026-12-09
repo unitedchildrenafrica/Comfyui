@@ -23,7 +23,7 @@ const base = (over: Partial<AnimateSettings> = {}): AnimateSettings => ({
 
 describe("Wan-Builder", () => {
   it("setzt Bild, Prompt, Seed, Größe und Länge", () => {
-    const wf = buildWorkflow({ settings: base(), seed: 7, prefix: "animieren/2026-12-03/clip" });
+    const wf = buildWorkflow({ settings: base({ quietMouth: false }), seed: 7, prefix: "animieren/2026-12-03/clip" });
     refsOk(wf);
     expect(wf["11"].inputs.image).toBe("start_abc.png");
     expect(wf["9"].inputs.text).toBe("she waves at the camera");
@@ -104,8 +104,25 @@ describe("Wan-Builder", () => {
     expect(wf["13"].inputs).toMatchObject({ add_noise: "enable", steps: 4, start_at_step: 0, end_at_step: 2, latent_image: ["12", 2] });
   });
 
-  it("RIFE ×2: Zwischenbilder für MP4 und GIF, 32 fps", () => {
-    const wf = buildWorkflow({ settings: base({ interpolate: true }), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
+  it("RIFE ×3 (Standard): 48 fps", () => {
+    const wf = buildWorkflow({ settings: base(), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
+    refsOk(wf);
+    expect(wf["9401"].inputs.multiplier).toBe(3);
+    expect(wf["16"].inputs.frame_rate).toBe(48);
+    expect(wf["18"].inputs.frame_rate).toBe(48);
+  });
+
+  it("Mund ruhig: Satz am Prompt, Begriffe im Negativ-Prompt", () => {
+    const on = buildWorkflow({ settings: base({ quietMouth: true }), seed: 1, prefix: "a/b" });
+    expect(on["9"].inputs.text).toBe("she waves at the camera. The mouth stays closed and still, no talking, no lip movement.");
+    expect(on["10"].inputs.text).toMatch(/，说话.*talking, speaking/);
+    const off = buildWorkflow({ settings: base({ quietMouth: false }), seed: 1, prefix: "a/b" });
+    expect(off["9"].inputs.text).toBe("she waves at the camera");
+    expect(off["10"].inputs.text).not.toMatch(/talking/);
+  });
+
+  it("RIFE ×2: Zwischenbilder für MP4 und GIF, 32 fps (alte Jobs ohne Faktor)", () => {
+    const wf = buildWorkflow({ settings: base({ interpolate: true, interpMultiplier: undefined }), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
     refsOk(wf);
     expect(wf["9400"].inputs.model_name).toBe("rife_v4.26.safetensors");
     expect(wf["9401"].inputs).toMatchObject({ multiplier: 2, images: ["15", 0] });

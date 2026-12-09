@@ -66,6 +66,8 @@ function cleanSettings(s: AnimateSettings): AnimateSettings {
     gif: s.gif !== false,
     moreMotion: s.moreMotion === true,
     interpolate: s.interpolate === true,
+    interpMultiplier: Number(s.interpMultiplier) === 3 ? 3 : 2,
+    quietMouth: s.quietMouth === true,
     name: safeAnimateName(s.name ?? ""),
   };
 }

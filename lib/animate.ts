@@ -141,8 +141,15 @@ export interface AnimateSettings {
    * legt aber die Bewegung fest. Dauert etwa doppelt so lange.
    */
   moreMotion?: boolean;
-  /** RIFE ×2: Zwischenbilder rechnen, 16 → 32 fps (flüssiger, kostet kaum Zeit) */
+  /** RIFE: Zwischenbilder rechnen, 16 → 32/48 fps (flüssiger, kostet kaum Zeit) */
   interpolate?: boolean;
+  /** RIFE-Faktor: 2 = 32 fps, 3 = 48 fps (fehlt bei alten Jobs → 2) */
+  interpMultiplier?: number;
+  /**
+   * Mund ruhig: Wan lässt Figuren gern reden. Hängt einen Satz an den Prompt (wirkt immer) und
+   * Begriffe an den Negativ-Prompt (wirkt nur bei „Mehr Bewegung“, sonst ist CFG 1).
+   */
+  quietMouth?: boolean;
   /** Dateiname (ohne Endung), leer = „clip“ */
   name: string;
 }
@@ -170,6 +177,8 @@ export function defaultAnimateSettings(): AnimateSettings {
     gif: true,
     moreMotion: true,
     interpolate: true,
+    interpMultiplier: 3,
+    quietMouth: true,
     name: "",
   };
 }
@@ -196,6 +205,22 @@ export function gifSize(width: number, height: number) {
 export function animateFrames(seconds: number) {
   const s = Math.min(ANIMATE_MAX_SECONDS, Math.max(ANIMATE_MIN_SECONDS, Math.round(seconds)));
   return s * ANIMATE_FPS + 1;
+}
+
+export const ANIMATE_SMOOTH = [
+  { value: "1", label: "Aus (16 fps)" },
+  { value: "2", label: "32 fps" },
+  { value: "3", label: "48 fps" },
+] as const;
+
+export const QUIET_MOUTH_POSITIVE = "The mouth stays closed and still, no talking, no lip movement.";
+export const QUIET_MOUTH_NEGATIVE = "说话，嘴巴动，张嘴说话，talking, speaking, lip movement, moving mouth, lip sync";
+
+/** Prompt mit angehängtem „Mund ruhig“-Satz */
+export function withQuietMouth(prompt: string) {
+  const p = prompt.trim();
+  if (!p) return QUIET_MOUTH_POSITIVE;
+  return /[.!?]$/.test(p) ? `${p} ${QUIET_MOUTH_POSITIVE}` : `${p}. ${QUIET_MOUTH_POSITIVE}`;
 }
 
 /** Schritte ohne Lightning bei „Mehr Bewegung“ (CFG > 1, vor den Lightning-Schritten) */
