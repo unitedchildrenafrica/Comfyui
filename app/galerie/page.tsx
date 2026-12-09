@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ComfyDown, ErrorBox, Segmented, Select } from "@/components/ui";
 import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
+import { dayKey, dayLabel } from "@/lib/days";
 import { formatDuration } from "@/lib/format";
 
 interface Item {
@@ -29,6 +30,10 @@ export default function GalleryPage() {
   const [kind, setKind] = useState<"all" | "image" | "video" | "fav">("all");
   const [favs, setFavs] = useState<Item[]>([]);
   const [folder, setFolder] = useState("");
+  // Filter nach Tag („YYYY-MM-DD“ in der Zeitzone des Handys), leer = alle Tage
+  const [day, setDay] = useState("");
+  const [days, setDays] = useState<{ day: string; count: number }[]>([]);
+  const tz = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", []);
   const [open, setOpen] = useState<number | null>(null);
   const [canDelete, setCanDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -62,14 +67,23 @@ export default function GalleryPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const query = useCallback(
     (before?: string | null) =>
-      `/api/history?${new URLSearchParams({ limit: "300", ...(folder ? { folder } : {}), ...(kind === "image" || kind === "video" ? { kind } : {}), ...(before ? { before } : {}) })}`,
-    [folder, kind],
+      `/api/history?${new URLSearchParams({
+        // ein ganzer Tag möglichst auf einmal (für „Tag als ZIP“ und „Alle auswählen“)
+        limit: day ? "1000" : "300",
+        tz,
+        ...(folder ? { folder } : {}),
+        ...(kind === "image" || kind === "video" ? { kind } : {}),
+        ...(day ? { day } : {}),
+        ...(before ? { before } : {}),
+      })}`,
+    [folder, kind, day, tz],
   );
   const load = useCallback(async () => {
     if (kind === "fav") return;
     try {
-      const r = await api<{ items: Item[]; canDelete?: boolean; next?: string | null }>(query());
+      const r = await api<{ items: Item[]; days?: { day: string; count: number }[]; canDelete?: boolean; next?: string | null }>(query());
       setItems(r.items);
+      setDays(r.days ?? []);
       setNext(r.next ?? null);
       setCanDelete(!!r.canDelete);
       setError(null);
@@ -169,6 +183,13 @@ export default function GalleryPage() {
     [items, kind, folder, favs],
   );
   const current = open !== null ? shown[open] : null;
+  const today = dayKey(Date.now(), tz);
+  const dayName = day ? dayLabel(day, today) : "";
+  const downloadShown = () => {
+    const form = zipForm.current!;
+    (form.elements.namedItem("files") as HTMLInputElement).value = JSON.stringify(shown.map((i) => ({ filename: i.filename, subfolder: i.subfolder })));
+    form.submit();
+  };
 
   // --- Verwalten ------------------------------------------------------------------------
   const selectedItems = shown.filter((i) => selected.has(keyOf(i)));
@@ -347,6 +368,28 @@ export default function GalleryPage() {
         }}
       />
       {kind !== "fav" && <Select value={folder} onChange={setFolder} options={[{ value: "", label: "Alle Ordner" }, ...folders]} />}
+      {kind !== "fav" && (days.length > 0 || day) && (
+        <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label="Nach Tag filtern">
+          {[{ day: "", count: 0 }, ...(day && !days.some((d) => d.day === day) ? [{ day, count: 0 }] : []), ...days].map((d) => (
+            <button
+              key={d.day || "alle"}
+              type="button"
+              aria-pressed={day === d.day}
+              className={`flex min-h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-sm ${
+                day === d.day ? "border-accent bg-accent text-white" : "border-line bg-card text-soft"
+              }`}
+              onClick={() => {
+                setDay(d.day);
+                setOpen(null);
+                setSelected(new Set());
+              }}
+            >
+              {d.day ? dayLabel(d.day, today) : "Alle Tage"}
+              {d.day && <span className="text-xs opacity-70">{d.count}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       {kind !== "fav" && (
         <Link href="/galerie/neu-generieren" className="block px-1 text-sm text-accent underline">
           ↻ Gelöschte Sets neu generieren
@@ -355,7 +398,7 @@ export default function GalleryPage() {
       {manage && (
         <section className="card space-y-2 p-3">
           <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen oder löschen.</p>
-          {canDelete && zipInfo && zipInfo.files > 0 && (
+          {!day && canDelete && zipInfo && zipInfo.files > 0 && (
             <button type="button" className="btn btn-danger w-full" disabled={busy} onClick={deleteFolderAll}>
               🗑 {folder ? `Ordner „${folder}“ löschen` : "Ganze Galerie löschen"} ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
             </button>
@@ -411,7 +454,12 @@ export default function GalleryPage() {
           <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
         </label>
       )}
-      {kind !== "fav" && zipInfo && zipInfo.files > 0 && (
+      {kind !== "fav" && day && shown.length > 1 && (
+        <button type="button" className="btn btn-ghost w-full" onClick={downloadShown}>
+          📦 {dayName}{folder ? ` (${folder})` : ""} als ZIP{wm ? " 💧" : ""} ({shown.length} Dateien{next ? ", erste 1000" : ""})
+        </button>
+      )}
+      {kind !== "fav" && !day && zipInfo && zipInfo.files > 0 && (
         <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}${wm ? "&wm=1" : ""}`} download>
           📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP{wm ? " 💧" : ""} ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
         </a>

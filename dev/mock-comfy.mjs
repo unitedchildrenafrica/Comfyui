@@ -70,6 +70,17 @@ const queue = []; // {id, number, prompt, clientId}
 let running = null;
 const history = {};
 let counter = 0;
+// MOCK_HISTORY_DAYS=N: N fertige Bild-Jobs, je einer pro Tag rückwärts ab heute (Galerie-Tagesfilter testen)
+for (let d = 0; d < Number(process.env.MOCK_HISTORY_DAYS || 0); d++) {
+  const id = randomUUID();
+  const ts = Date.now() - d * 86_400_000;
+  const images = [0, 1].map((k) => ({ filename: `tag${d}_${k}.png`, subfolder: "wai", type: "output" }));
+  history[id] = {
+    prompt: [++counter, id, {}, {}, []],
+    outputs: { 15: { images } },
+    status: { status_str: "success", completed: true, messages: [["execution_start", { prompt_id: id, timestamp: ts }], ["execution_success", { prompt_id: id, timestamp: ts + 5000 }]] },
+  };
+}
 const sockets = new Map();
 
 function send(clientId, type, data) {

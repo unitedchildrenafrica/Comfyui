@@ -104,6 +104,8 @@ Die App nutzt dafür `CIVITAI_TOKEN` und `HF_TOKEN` aus dem Pod-Template und spe
 
 In der **Galerie** einen Ordner wählen (z. B. `wai`, `anima`, `video`) → **„📦 Ordner als ZIP“**. Die App packt alle Bilder/Videos des Ordners (inkl. Unterordner) direkt aus dem ComfyUI-Ausgabeordner (`OUTPUT_DIR`, Standard `/workspace/ComfyUI/output`). Damit sind auch große Batches komplett dabei. „Alle Ordner“ lädt alles.
 
+**Galerie nach Tagen:** Unter der Ordner-Auswahl liegt eine wischbare Tage-Leiste („Alle Tage“, „Heute“, „Gestern“, „Mo 7.12.“ …, jeweils mit Anzahl). Ein Tipp zeigt nur die Bilder und Videos dieses Tages, kombinierbar mit Ordner und Bild/Video. Der Tag zählt in der Zeitzone des Handys. Mit Tag-Filter gibt es **„📦 <Tag> als ZIP“**; „Ordner/Galerie löschen“ ist dann ausgeblendet, damit nicht versehentlich mehr als der Tag gelöscht wird. Zum Löschen eines Tages: Verwalten → „Alle“ → 🗑.
+
 **Galerie verwalten:** „Verwalten“ oben rechts → Bilder/Videos antippen (oder „Alle“) → **⬇** lädt eins direkt bzw. mehrere als ZIP, **🗑** löscht die Auswahl. Im Verwalten-Modus gibt es außerdem **„Ordner … löschen“** (gewählter Ordner) bzw. **„Ganze Galerie löschen“** (Alle Ordner) – zur Sicherheit nur nach Eintippen von `LÖSCHEN`. Im Server-Modus wird auf dem Server gelöscht; der Spiegel holt gelöschte Dateien nicht erneut vom Pod.
 
 **Gelöschte Sets neu generieren:** Galerie → **„↻ Gelöschte Sets neu generieren“**. Jeder Job liegt mit Prompt, Seed und allen Einstellungen in `DATA_DIR/jobs` – auch wenn die Bilder gelöscht sind. Die Seite zeigt die Sets (ein Batch = ein Set, Einzelbilder je Ordner und Tag), neueste zuerst, filterbar nach Ordner, mit Status der Modelle (✓ auf dem Pod, ⬇ über gespeicherten Link nachladbar, ✗ kein Link). Ausgewählte Sets werden mit Original-Seeds in denselben Ordner unter denselben Namen eingereiht; liegt ein Modell nach dem Neu-Laden in einem anderen Unterordner, wird es trotzdem gefunden. Fehlt ein Modell, wird nur dieses Set übersprungen. Videos landen im Ordner `video/<heutiges Datum>`.
@@ -155,7 +157,7 @@ Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; B
 
 ### 6e. Bild animieren (Wan 2.2, bei Bedarf)
 
-Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps, mit RIFE 32 oder 48 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
+Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps, mit RIFE 32 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
 
 - **Modelle bei Bedarf:** Wan 2.2 I2V 14B (fp8, High- und Low-Noise), umt5-Text-Encoder, VAE und die 4-Step-Lightning-LoRAs (zusammen etwa 38 GB) liegen nicht im Setup. Fehlen sie auf dem Video-Pod, zeigt die Seite **⬇ Modelle laden** an. Geladen wird über den normalen Modell-Download, einmal pro Pod (Liste in `lib/animate.ts`).
 - **Lightning 1022:** Die 4-Step-LoRAs sind die Oktober-Version von lightx2v (`lightx2v/Wan2.2-Distill-Loras`, `…_lora_rank64_lightx2v_4step_1022`). Die alte v1 machte Bewegungen steif und wie Zeitlupe. Auf Pods mit den alten Dateien zeigt die Seite **⬇ Modelle laden** (2 Dateien, ca. 1,4 GB).

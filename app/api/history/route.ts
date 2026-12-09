@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import type { NextRequest } from "next/server";
+import { dayKey, safeTimeZone } from "@/lib/days";
 import { type MediaFile, getHistory } from "@/lib/server/history";
 import { errorResponse } from "@/lib/server/http";
 import { deletedMap, isDeleted, listMirrored } from "@/lib/server/mirror";
@@ -19,9 +20,10 @@ interface Row {
 const key = (f: { subfolder: string; filename: string }) => `${f.subfolder}/${f.filename}`;
 
 /**
- * GET /api/history?folder=wai&kind=image|video&limit=300&before=<Cursor>
+ * GET /api/history?folder=wai&kind=image|video&day=2026-12-09&tz=Europe/Berlin&limit=300&before=<Cursor>
  * Neueste zuerst, seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
  * Bild/Video filtert der Server – sonst fielen ältere Ordner nach ein paar großen Batches aus der Liste.
+ * „days“: alle Tage (in der Zeitzone tz) mit Anzahl, nach Ordner/Art gefiltert, aber vor dem Tag-Filter.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -30,6 +32,8 @@ export async function GET(req: NextRequest) {
     const folder = (q.get("folder") ?? "").replace(/^\/+|\/+$/g, "");
     const kind = q.get("kind");
     const before = q.get("before");
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(q.get("day") ?? "") ? q.get("day")! : "";
+    const tz = safeTimeZone(q.get("tz"));
     const server = serverMode();
     // Live-Verlauf von ComfyUI: im Server-Modus nur für noch nicht kopierte Dateien, im Pod-Modus die Quelle
     const max = server ? 500 : 5000;
@@ -74,6 +78,15 @@ export async function GET(req: NextRequest) {
     rows = rows.filter(
       (r) => (!folder || r.file.subfolder === folder || r.file.subfolder.startsWith(folder + "/")) && (kind !== "image" && kind !== "video" ? true : r.file.kind === kind),
     );
+    const counts = new Map<string, number>();
+    const dayOf = new Map<Row, string>();
+    for (const r of rows) {
+      const d = dayKey(r.timestamp, tz);
+      dayOf.set(r, d);
+      if (d) counts.set(d, (counts.get(d) ?? 0) + 1);
+    }
+    const days = [...counts].sort((a, b) => b[0].localeCompare(a[0])).map(([d, count]) => ({ day: d, count }));
+    if (day) rows = rows.filter((r) => dayOf.get(r) === day);
     // feste Reihenfolge (Zeit, dann Pfad), damit der Cursor keine Datei doppelt oder gar nicht liefert
     const cursorOf = (r: Row) => `${r.timestamp}|${key(r.file)}`;
     const newerFirst = (a: Row, b: Row) => b.timestamp - a.timestamp || key(a.file).localeCompare(key(b.file));
@@ -99,7 +112,7 @@ export async function GET(req: NextRequest) {
       seed: jobs[r.promptId]?.seed ?? null,
       hasSettings: !!jobs[r.promptId],
     }));
-    return Response.json({ items, canDelete: canCheck, next: more && rows.length ? cursorOf(rows[rows.length - 1]) : null });
+    return Response.json({ items, days, canDelete: canCheck, next: more && rows.length ? cursorOf(rows[rows.length - 1]) : null });
   } catch (err) {
     return errorResponse(err);
   }
