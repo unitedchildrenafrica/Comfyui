@@ -135,11 +135,21 @@ export interface AnimateSettings {
   steps: number;
   seed: number | null;
   gif: boolean;
+  /**
+   * Mehr Bewegung: zwei zusätzliche Schritte am Anfang auf dem High-Noise-Modell OHNE Lightning-LoRA
+   * (echtes CFG). Lightning auf High-Noise macht die Bewegung steif und zäh – das High-Noise-Modell
+   * legt aber die Bewegung fest. Dauert etwa doppelt so lange.
+   */
+  moreMotion?: boolean;
+  /** RIFE ×2: Zwischenbilder rechnen, 16 → 32 fps (flüssiger, kostet kaum Zeit) */
+  interpolate?: boolean;
   /** Dateiname (ohne Endung), leer = „clip“ */
   name: string;
 }
 
 export const ANIMATE_FPS = 16;
+/** bevorzugtes RIFE-Modell (liegt auf Video-Pods, siehe pod/setup.sh) */
+export const RIFE_MODEL = "rife_v4.26.safetensors";
 export const ANIMATE_MIN_SECONDS = 2;
 export const ANIMATE_MAX_SECONDS = 8;
 /** längere Seite des GIFs – hält die Datei klein genug zum Teilen */
@@ -158,6 +168,8 @@ export function defaultAnimateSettings(): AnimateSettings {
     steps: 4,
     seed: null,
     gif: true,
+    moreMotion: true,
+    interpolate: true,
     name: "",
   };
 }
@@ -185,6 +197,10 @@ export function animateFrames(seconds: number) {
   const s = Math.min(ANIMATE_MAX_SECONDS, Math.max(ANIMATE_MIN_SECONDS, Math.round(seconds)));
   return s * ANIMATE_FPS + 1;
 }
+
+/** Schritte ohne Lightning bei „Mehr Bewegung“ (CFG > 1, vor den Lightning-Schritten) */
+export const MOTION_STEPS = 2;
+export const MOTION_CFG = 3.5;
 
 /** Lightning-Schritte auf High-/Low-Noise aufteilen (erste Hälfte High) */
 export function stepSplit(steps: number) {

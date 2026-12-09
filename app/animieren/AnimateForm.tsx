@@ -576,6 +576,19 @@ export function AnimateForm() {
         <Field label="Qualität" hint={size ? `Video ${size.width}×${size.height}, Seitenverhältnis wie das Bild` : undefined}>
           <Segmented value={s.quality} options={ANIMATE_QUALITIES.map((q) => ({ value: q.value, label: q.label }))} onChange={(v) => set({ quality: v })} />
         </Field>
+        <Toggle
+          checked={s.moreMotion !== false}
+          onChange={(v) => set({ moreMotion: v })}
+          label="Mehr Bewegung"
+          hint="Die ersten Schritte ohne Lightning: lebendigere, natürlichere Bewegung statt steif und zäh. Dauert etwa doppelt so lange."
+        />
+        <Toggle
+          checked={s.interpolate !== false && !!status?.interpModel}
+          disabled={!!status && !status.interpModel}
+          onChange={(v) => set({ interpolate: v })}
+          label="Flüssiger (RIFE ×2, 32 fps)"
+          hint={status && !status.interpModel ? "RIFE fehlt auf dem Pod (kommt mit Setup „video“)." : "Rechnet Zwischenbilder, kostet kaum Zeit."}
+        />
         <Field label="Schritte" hint="4 = Lightning-Standard (schnell). Mehr Schritte nur, wenn es unsauber aussieht.">
           <Slider value={s.steps} min={2} max={10} onChange={(v) => set({ steps: v })} />
         </Field>

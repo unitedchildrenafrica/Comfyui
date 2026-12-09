@@ -36,7 +36,7 @@ describe("Wan-Builder", () => {
   });
 
   it("teilt die Schritte zwischen High und Low auf", () => {
-    const wf = buildWorkflow({ settings: base({ steps: 6 }), seed: 1, prefix: "a/b" });
+    const wf = buildWorkflow({ settings: base({ steps: 6, moreMotion: false }), seed: 1, prefix: "a/b" });
     expect(wf["13"].inputs).toMatchObject({ steps: 6, start_at_step: 0, end_at_step: 3 });
     expect(wf["14"].inputs).toMatchObject({ steps: 6, start_at_step: 3 });
     expect(wf["14"].inputs.latent_image).toEqual(["13", 0]);
@@ -69,6 +69,60 @@ describe("Wan-Builder", () => {
     const wf = buildWorkflow({ settings: base(), seed: 1, prefix: "a/b" });
     expect(wf["7"].inputs.model).toEqual(["5", 0]);
     expect(wf["8"].inputs.model).toEqual(["6", 0]);
+  });
+
+  it("Mehr Bewegung: zwei Schritte ohne Lightning vor High und Low", () => {
+    const wf = buildWorkflow({
+      settings: base({ moreMotion: true, loras: [{ high: "a_high.safetensors", low: "a_low.safetensors", strength: 0.8, enabled: true }] }),
+      seed: 9,
+      prefix: "a/b",
+    });
+    refsOk(wf);
+    // ohne Lightning: Motion-LoRA direkt auf dem High-Noise-Modell, eigener Shift, echtes CFG
+    expect(wf["9300"].inputs).toMatchObject({ lora_name: "a_high.safetensors", strength_model: 0.8, model: ["1", 0] });
+    expect(wf["9310"].inputs).toMatchObject({ shift: 5, model: ["9300", 0] });
+    expect(wf["9311"].inputs).toMatchObject({
+      add_noise: "enable",
+      noise_seed: 9,
+      steps: 6,
+      cfg: 3.5,
+      start_at_step: 0,
+      end_at_step: 2,
+      return_with_leftover_noise: "enable",
+      model: ["9310", 0],
+      latent_image: ["12", 2],
+    });
+    // danach Lightning wie gewohnt, ohne neues Rauschen
+    expect(wf["13"].inputs).toMatchObject({ add_noise: "disable", steps: 6, start_at_step: 2, end_at_step: 4, cfg: 1, latent_image: ["9311", 0], model: ["7", 0] });
+    expect(wf["14"].inputs).toMatchObject({ steps: 6, start_at_step: 4, latent_image: ["13", 0] });
+  });
+
+  it("ohne Mehr Bewegung bleibt es beim Zwei-Sampler-Workflow", () => {
+    const wf = buildWorkflow({ settings: base({ moreMotion: false }), seed: 1, prefix: "a/b" });
+    refsOk(wf);
+    expect(wf["9311"]).toBeUndefined();
+    expect(wf["13"].inputs).toMatchObject({ add_noise: "enable", steps: 4, start_at_step: 0, end_at_step: 2, latent_image: ["12", 2] });
+  });
+
+  it("RIFE ×2: Zwischenbilder für MP4 und GIF, 32 fps", () => {
+    const wf = buildWorkflow({ settings: base({ interpolate: true }), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" });
+    refsOk(wf);
+    expect(wf["9400"].inputs.model_name).toBe("rife_v4.26.safetensors");
+    expect(wf["9401"].inputs).toMatchObject({ multiplier: 2, images: ["15", 0] });
+    expect(wf["16"].inputs).toMatchObject({ images: ["9401", 0], frame_rate: 32 });
+    expect(wf["17"].inputs.image).toEqual(["9401", 0]);
+    expect(wf["18"].inputs.frame_rate).toBe(32);
+  });
+
+  it("ohne RIFE-Modell auf dem Pod bleibt es bei 16 fps", () => {
+    for (const wf of [
+      buildWorkflow({ settings: base({ interpolate: true }), seed: 1, prefix: "a/b", interpModel: null }),
+      buildWorkflow({ settings: base({ interpolate: false }), seed: 1, prefix: "a/b", interpModel: "rife_v4.26.safetensors" }),
+    ]) {
+      refsOk(wf);
+      expect(wf["9400"]).toBeUndefined();
+      expect(wf["16"].inputs).toMatchObject({ images: ["15", 0], frame_rate: 16 });
+    }
   });
 
   it("GIF aus: GIF-Nodes fallen weg", () => {

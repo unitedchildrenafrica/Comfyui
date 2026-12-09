@@ -46,8 +46,10 @@ const NODES = {
     ]),
   },
   MiniMaxH3Director: { mode: combo(["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]) },
+  FrameInterpolationModelLoader: { model_name: combo(["rife_v4.26.safetensors"]) },
+  FrameInterpolate: {},
   ...Object.fromEntries(
-    ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWa_LTX2LoraLoader", "DaSiWa_SeedControl", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "FrameInterpolationModelLoader", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
+    ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWa_LTX2LoraLoader", "DaSiWa_SeedControl", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
   ),
 };
 const KNOWN = new Set([

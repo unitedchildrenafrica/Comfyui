@@ -155,9 +155,11 @@ Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; B
 
 ### 6e. Bild animieren (Wan 2.2, bei Bedarf)
 
-Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
+Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps, mit „Flüssiger“ 32 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
 
 - **Modelle bei Bedarf:** Wan 2.2 I2V 14B (fp8, High- und Low-Noise), umt5-Text-Encoder, VAE und die 4-Step-Lightning-LoRAs (zusammen etwa 38 GB) liegen nicht im Setup. Fehlen sie auf dem Video-Pod, zeigt die Seite **⬇ Modelle laden** an. Geladen wird über den normalen Modell-Download, einmal pro Pod (Liste in `lib/animate.ts`).
+- **Mehr Bewegung** (Standard an): Lightning auf dem High-Noise-Modell macht Bewegungen steif und zäh, das High-Noise-Modell legt aber die Bewegung fest. Mit dem Schalter laufen die ersten 2 Schritte auf dem High-Noise-Modell **ohne** Lightning mit CFG 3.5 (dritter KSampler, Node `9311`, Motion-LoRAs dort direkt auf Node `1`), danach Lightning wie bisher. Dauert etwa doppelt so lange.
+- **Flüssiger (RIFE ×2)** (Standard an): `FrameInterpolate` mit `rife_v4.26` hinter dem VAE-Decode, MP4 und GIF dann mit 32 fps. Ausgegraut, wenn RIFE auf dem Pod fehlt (kommt mit Setup „video“).
 - **Vorlagen** liegen in `DATA_DIR/animate-templates.json`: Name, Hinweis, wozu das Bild passen sollte, Bewegungs-Prompt, Motion-LoRAs (je High- und Low-Datei plus Stärke) und Dauer. Zwei leere Vorlagen sind vorbereitet, Prompt und LoRAs trägst du selbst ein und speicherst sie mit „In … speichern“.
 - **Motion-LoRAs** für Wan 2.2 bestehen meist aus zwei Dateien. Wählst du die High-Datei, sucht die App die passende Low-Datei selbst heraus. Laden lassen sie sich über „Modelle laden“ als Video-LoRA.
 - **Vorlagen mit Grok:** Anleitung zum Kopieren in [`docs/grok-animieren.md`](docs/grok-animieren.md). Grok liefert einen JSON-Block, den „📋 Vorlage einfügen“ übernimmt. LoRAs mit Link, die auf dem Pod fehlen, lassen sich mit einem Tipp über die Modelle-Seite nachladen.
@@ -274,4 +276,5 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
+- [ ] Animieren: „Mehr Bewegung“ und RIFE auf dem Pod testen (Bewegungsqualität, Zeit pro Clip)
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch
