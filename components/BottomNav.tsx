@@ -12,6 +12,7 @@ const TABS = [
   { href: "/notizen", label: "Notizen", icon: "📝" },
   { href: "/einstellungen", label: "Setup", icon: "⚙️" },
   { href: "/fotos", label: "Fotos", icon: "📷" },
+  { href: "/check", label: "Check", icon: "✅" },
 ];
 
 export function BottomNav() {

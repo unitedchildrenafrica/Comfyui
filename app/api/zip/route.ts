@@ -1,12 +1,10 @@
 import { promises as fs } from "node:fs";
-import { PassThrough, Readable } from "node:stream";
-import archiver from "archiver";
 import type { NextRequest } from "next/server";
 import { config } from "@/lib/server/config";
 import { badRequest } from "@/lib/server/http";
 import { type OutputFile, folderStats, listFolders, listMedia, resolveOutputFile, resolveOutputFolder } from "@/lib/server/zip";
 import { watermarkReady } from "@/lib/server/watermark";
-import { streamWatermarkZip } from "@/lib/server/watermarkZip";
+import { zipResponse } from "@/lib/server/zipResponse";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 3600;
@@ -70,30 +68,4 @@ export async function POST(req: NextRequest) {
   if (!files.length) return badRequest("Die ausgewählten Dateien gibt es nicht mehr");
   if (wm && !(await watermarkReady())) return badRequest("Kein Wasserzeichen eingerichtet (Einstellungen → Wasserzeichen)");
   return zipResponse(req, files, `auswahl_${files.length}_${new Date().toISOString().slice(0, 10)}${wm ? "_wz" : ""}.zip`, wm);
-}
-
-function zipResponse(req: NextRequest, files: OutputFile[], name: string, wm = false) {
-  let out: PassThrough;
-  if (wm) {
-    // Wasserzeichen: Bild für Bild, gebremst vom Download (siehe streamWatermarkZip)
-    out = streamWatermarkZip(files, { signal: req.signal });
-  } else {
-    // store = ohne Kompression: PNG/MP4 sind schon komprimiert, so geht es schnell
-    const zip = archiver("zip", { store: true, forceZip64: files.reduce((s, f) => s + f.size, 0) > 3.9e9 });
-    out = new PassThrough();
-    const target = out;
-    zip.on("error", (err) => target.destroy(err));
-    zip.pipe(out);
-    for (const f of files) zip.file(f.abs, { name: f.rel });
-    zip.finalize();
-    req.signal.addEventListener("abort", () => zip.abort());
-  }
-
-  return new Response(Readable.toWeb(out) as ReadableStream, {
-    headers: {
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename="${name}"`,
-      "cache-control": "no-store",
-    },
-  });
 }

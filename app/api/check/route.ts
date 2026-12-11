@@ -1,0 +1,62 @@
+import type { NextRequest } from "next/server";
+import { CheckError, deleteSet, dropItem, keepItem, listItems, listSets, moveToCheck, purgeTrash, resetSet, undoItem } from "@/lib/server/check";
+import { badRequest, errorResponse } from "@/lib/server/http";
+import type { FileRef } from "@/lib/server/outputs";
+import { outputDirAvailable } from "@/lib/server/zip";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+
+/**
+ * GET /api/check           → { sets }
+ * GET /api/check?set=name  → { items, trash }
+ */
+export async function GET(req: NextRequest) {
+  try {
+    const set = req.nextUrl.searchParams.get("set");
+    return Response.json(set ? await listItems(set) : { sets: await listSets() });
+  } catch (err) {
+    return err instanceof CheckError ? badRequest(err.message) : errorResponse(err);
+  }
+}
+
+/**
+ * POST { action: "move", folders?: ["wai"], files?: [{ filename, subfolder }], name?: "set" }  – aus der Galerie
+ * POST { action: "keep" | "drop" | "undo", set, file }                                          – ✓ / ✗ / Rückgängig
+ * POST { action: "reset" | "purge" | "delete-set", set }
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const b = (await req.json()) as { action?: string; set?: string; file?: string; folders?: unknown; files?: FileRef[]; name?: string };
+    const set = String(b.set ?? "");
+    const file = String(b.file ?? "");
+    switch (b.action) {
+      case "move":
+        if (!(await outputDirAvailable())) return badRequest("Ausgabeordner nicht gefunden (OUTPUT_DIR)");
+        return Response.json(
+          await moveToCheck({ folders: Array.isArray(b.folders) ? b.folders.map(String) : [], files: Array.isArray(b.files) ? b.files.slice(0, 20_000) : [], name: b.name }),
+        );
+      case "keep":
+        await keepItem(set, file);
+        return Response.json({ ok: true });
+      case "drop":
+        await dropItem(set, file);
+        return Response.json({ ok: true });
+      case "undo":
+        await undoItem(set, file);
+        return Response.json({ ok: true });
+      case "reset":
+        await resetSet(set);
+        return Response.json({ ok: true });
+      case "purge":
+        return Response.json({ ok: true, purged: await purgeTrash(set) });
+      case "delete-set":
+        await deleteSet(set);
+        return Response.json({ ok: true });
+      default:
+        return badRequest("Unbekannte Aktion");
+    }
+  } catch (err) {
+    return err instanceof CheckError ? badRequest(err.message) : errorResponse(err);
+  }
+}

@@ -56,7 +56,7 @@ export async function deleteFiles(list: FileRef[]): Promise<{ deleted: number; f
 }
 
 /** Leere Unterordner entfernen (der Ordner selbst nur, wenn er nicht der Ausgabeordner ist). */
-async function pruneEmpty(dir: string, root: string) {
+export async function pruneEmpty(dir: string, root: string) {
   let entries: import("node:fs").Dirent[];
   try {
     entries = await fs.readdir(dir, { withFileTypes: true });

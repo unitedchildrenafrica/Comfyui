@@ -1,0 +1,433 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { ErrorBox } from "@/components/ui";
+import { type CheckItem, type CheckSet, nextOpen } from "@/lib/check";
+import { api, loadLocal, saveLocal } from "@/lib/client";
+
+const fileUrl = (set: string, name: string, extra: Record<string, string> = {}) => `/api/check/file?${new URLSearchParams({ set, name, ...extra })}`;
+const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
+const files = (n: number) => `${n} ${n === 1 ? "Datei" : "Dateien"}`;
+
+interface Step {
+  action: "keep" | "drop";
+  item: CheckItem;
+  /** Position in der Liste, an der das Bild stand (für Rückgängig nach ✗) */
+  index: number;
+}
+
+export default function CheckPage() {
+  const [sets, setSets] = useState<CheckSet[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Wasserzeichen beim Herunterladen – gleicher Schalter wie in der Galerie
+  const [wmReady, setWmReady] = useState(false);
+  const [wmOn, setWmOn] = useState(false);
+  const wm = wmReady && wmOn;
+  const zipUrl = (set: string) => `/api/check/zip?${new URLSearchParams({ set, ...(wm ? { wm: "1" } : {}) })}`;
+
+  const load = useCallback(async () => {
+    try {
+      setSets((await api<{ sets: CheckSet[] }>("/api/check")).sets);
+      setError(null);
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }, []);
+  useEffect(() => {
+    load();
+    setWmOn(loadLocal<boolean>("pf.gallery.wm", false));
+    api<{ ready: boolean }>("/api/watermark").then((r) => setWmReady(r.ready), () => {});
+  }, [load]);
+
+  const act = async (json: Record<string, unknown>, done?: string) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await api("/api/check", { method: "POST", json });
+      if (done) setMsg(done);
+      await load();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ---------- Prüfen ----------
+  const [review, setReview] = useState<string | null>(null);
+  const [items, setItems] = useState<CheckItem[]>([]);
+  const [idx, setIdx] = useState(0);
+  const [history, setHistory] = useState<Step[]>([]);
+  const [dropped, setDropped] = useState(0);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [loadingSet, setLoadingSet] = useState(false);
+
+  const openSet = async (set: string) => {
+    setLoadingSet(true);
+    setReviewError(null);
+    try {
+      const r = await api<{ items: CheckItem[]; trash: number }>(`/api/check?set=${encodeURIComponent(set)}`);
+      setItems(r.items);
+      setIdx(Math.max(0, nextOpen(r.items, 0)));
+      setHistory([]);
+      setDropped(0);
+      setReview(set);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoadingSet(false);
+    }
+  };
+  const closeReview = () => {
+    setReview(null);
+    load();
+  };
+
+  const open = items.filter((i) => !i.kept).length;
+  const done = review !== null && open === 0;
+  const current = review !== null && !done ? items[idx] : null;
+
+  /** Aktion an den Server; schlägt sie fehl, den echten Stand neu laden */
+  const send = (set: string, action: string, file: string) =>
+    api("/api/check", { method: "POST", json: { action, set, file } }).catch(async (err) => {
+      setReviewError((err as Error).message);
+      try {
+        const r = await api<{ items: CheckItem[] }>(`/api/check?set=${encodeURIComponent(set)}`);
+        setItems(r.items);
+        setIdx(Math.max(0, nextOpen(r.items, 0)));
+        setHistory([]);
+      } catch {}
+    });
+
+  const decide = (action: "keep" | "drop") => {
+    if (!review || !current) return;
+    setReviewError(null);
+    const item = current;
+    let nextItems: CheckItem[];
+    let from: number;
+    if (action === "keep") {
+      nextItems = items.map((i) => (i.name === item.name ? { ...i, kept: true } : i));
+      from = idx + 1;
+    } else {
+      nextItems = items.filter((i) => i.name !== item.name);
+      from = idx;
+      setDropped((n) => n + 1);
+    }
+    setItems(nextItems);
+    setIdx(Math.max(0, nextOpen(nextItems, from)));
+    setHistory((h) => [...h, { action, item, index: idx }]);
+    send(review, action, item.name);
+  };
+
+  const undo = () => {
+    if (!review || !history.length) return;
+    setReviewError(null);
+    const last = history[history.length - 1];
+    setHistory((h) => h.slice(0, -1));
+    if (last.action === "drop") {
+      const copy = [...items];
+      copy.splice(Math.min(last.index, copy.length), 0, { ...last.item, kept: false });
+      setItems(copy);
+      setIdx(Math.min(last.index, copy.length - 1));
+      setDropped((n) => Math.max(0, n - 1));
+    } else {
+      setItems(items.map((i) => (i.name === last.item.name ? { ...i, kept: false } : i)));
+      setIdx(Math.max(0, items.findIndex((i) => i.name === last.item.name)));
+    }
+    send(review, "undo", last.item.name);
+  };
+
+  const skip = () => {
+    if (!current) return;
+    const n = nextOpen(items, idx + 1);
+    if (n >= 0) setIdx(n);
+  };
+
+  const again = async () => {
+    if (!review) return;
+    await api("/api/check", { method: "POST", json: { action: "reset", set: review } }).catch(() => {});
+    await openSet(review);
+  };
+
+  // Tastatur (iPad mit Tastatur, PC): → / Enter = behalten, ← / Entf = aussortieren, Z = Rückgängig
+  useEffect(() => {
+    if (review === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "ArrowRight" || e.key === "Enter") decide("keep");
+      else if (e.key === "ArrowLeft" || e.key === "Delete" || e.key === "Backspace") decide("drop");
+      else if (e.key.toLowerCase() === "z") undo();
+      else if (e.key === "Escape") closeReview();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  // Wischen: nach rechts = behalten, nach links = aussortieren (nicht beim Zoomen mit zwei Fingern)
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState(0);
+  const zoomed = () => (window.visualViewport?.scale ?? 1) > 1.05;
+
+  // nächstes Bild schon mal laden, damit es beim Tippen sofort da ist
+  const upcoming = review !== null && current ? items[nextOpen(items, idx + 1)] : null;
+  useEffect(() => {
+    if (!review || !upcoming || upcoming.kind !== "image" || upcoming.name === current?.name) return;
+    const img = new Image();
+    img.src = fileUrl(review, upcoming.name);
+  }, [review, upcoming, current]);
+
+  if (review !== null) {
+    const kept = items.filter((i) => i.kept).length;
+    return (
+      <div
+        className="fixed inset-0 z-50 flex flex-col bg-black md:flex-row"
+        style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)", paddingRight: "env(safe-area-inset-right)", paddingLeft: "env(safe-area-inset-left)" }}
+      >
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex items-center justify-between gap-2 p-3 text-sm">
+            <button type="button" className="btn btn-ghost px-3" onClick={closeReview} aria-label="Schließen">
+              ✕
+            </button>
+            <span className="min-w-0 flex-1 truncate text-center">
+              <span className="font-medium">{review}</span>
+              <span className="text-muted">
+                {" "}
+                · {open} offen · {kept} ✓{dropped ? ` · ${dropped} ✗` : ""}
+              </span>
+            </span>
+            <a className="btn btn-ghost px-3" href={zipUrl(review)} download aria-label="Set als ZIP herunterladen">
+              ⬇ ZIP{wm ? " 💧" : ""}
+            </a>
+          </div>
+          <div className="h-1 bg-white/10" aria-hidden>
+            <div className="h-full bg-emerald-500 transition-all" style={{ width: `${items.length + dropped ? ((kept + dropped) / (items.length + dropped)) * 100 : 0}%` }} />
+          </div>
+
+          {current ? (
+            <div
+              className="relative flex min-h-0 flex-1 touch-pan-y items-center justify-center overflow-hidden"
+              onTouchStart={(e) => {
+                touch.current = e.touches.length === 1 && !zoomed() ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+              }}
+              onTouchMove={(e) => {
+                if (!touch.current || e.touches.length !== 1) {
+                  touch.current = null;
+                  setDrag(0);
+                  return;
+                }
+                setDrag(e.touches[0].clientX - touch.current.x);
+              }}
+              onTouchEnd={(e) => {
+                const start = touch.current;
+                touch.current = null;
+                setDrag(0);
+                if (!start) return;
+                const dx = e.changedTouches[0].clientX - start.x;
+                const dy = e.changedTouches[0].clientY - start.y;
+                if (Math.abs(dx) > 90 && Math.abs(dx) > Math.abs(dy) * 1.5) decide(dx > 0 ? "keep" : "drop");
+              }}
+            >
+              <div className="flex h-full w-full items-center justify-center" style={{ transform: `translateX(${drag}px) rotate(${drag / 40}deg)`, transition: drag ? "none" : "transform 0.15s" }}>
+                {current.kind === "video" ? (
+                  <video key={current.name} src={fileUrl(review, current.name)} controls playsInline autoPlay muted loop className="max-h-full max-w-full" />
+                ) : (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img key={current.name} src={fileUrl(review, current.name)} alt={current.name} className="max-h-full max-w-full select-none object-contain" draggable={false} />
+                )}
+              </div>
+              {Math.abs(drag) > 30 && (
+                <span
+                  className={`pointer-events-none absolute top-6 rounded-xl border-4 px-4 py-1 text-3xl font-bold ${drag > 0 ? "left-6 border-emerald-400 text-emerald-400" : "right-6 border-red-500 text-red-500"}`}
+                  style={{ opacity: Math.min(1, Math.abs(drag) / 90) }}
+                  aria-hidden
+                >
+                  {drag > 0 ? "✓" : "✗"}
+                </span>
+              )}
+              <span className="pointer-events-none absolute bottom-2 left-1/2 max-w-[90%] -translate-x-1/2 truncate rounded bg-black/60 px-2 py-0.5 text-xs text-muted">{current.name}</span>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <p className="text-5xl" aria-hidden>
+                {items.length ? "🎉" : "🗑"}
+              </p>
+              <p className="text-lg font-semibold">{items.length ? "Fertig geprüft" : "Alles aussortiert"}</p>
+              <p className="text-sm text-muted">
+                {kept} behalten{dropped ? ` · ${dropped} aussortiert` : ""}
+              </p>
+              <div className="flex w-full max-w-sm flex-col gap-2">
+                {items.length > 0 && (
+                  <a className="btn btn-primary h-14 text-lg" href={zipUrl(review)} download>
+                    ⬇ {files(items.length)} als ZIP{wm ? " 💧" : ""}
+                  </a>
+                )}
+                {history.length > 0 && (
+                  <button type="button" className="btn btn-ghost" onClick={undo}>
+                    ↩ Letzte Entscheidung zurücknehmen
+                  </button>
+                )}
+                {items.length > 0 && (
+                  <button type="button" className="btn btn-ghost" onClick={again}>
+                    🔁 Nochmal prüfen
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost" onClick={closeReview}>
+                  Zur Übersicht
+                </button>
+              </div>
+            </div>
+          )}
+          {reviewError && <p className="px-3 pb-1 text-center text-sm text-red-300">{reviewError}</p>}
+        </div>
+
+        {current && (
+          // Handy: unten quer (Daumen) · iPad/quer: rechts untereinander
+          <div className="flex shrink-0 items-center justify-center gap-4 p-3 md:w-36 md:flex-col md:gap-6 md:p-4">
+            <button
+              type="button"
+              className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-red-500 bg-red-500/15 text-4xl text-red-400 transition active:scale-90 active:bg-red-500/40 md:h-24 md:w-24"
+              onClick={() => decide("drop")}
+              aria-label="Aussortieren (löschen)"
+            >
+              ✗
+            </button>
+            <div className="flex flex-col items-center gap-2 md:order-last">
+              <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm" disabled={!history.length} onClick={undo} aria-label="Rückgängig">
+                ↩ Zurück
+              </button>
+              <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm" disabled={open < 2} onClick={skip}>
+                Später ›
+              </button>
+            </div>
+            <button
+              type="button"
+              className="flex h-20 w-20 items-center justify-center rounded-full border-4 border-emerald-400 bg-emerald-400/15 text-4xl text-emerald-400 transition active:scale-90 active:bg-emerald-400/40 md:h-24 md:w-24"
+              onClick={() => decide("keep")}
+              aria-label="Behalten"
+            >
+              ✓
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------- Übersicht ----------
+  return (
+    <main className="page md:max-w-4xl">
+      <div className="flex items-center justify-between px-1">
+        <h1 className="text-lg font-semibold">Check ✅</h1>
+        <button type="button" className="text-sm text-accent underline" onClick={load}>
+          Aktualisieren
+        </button>
+      </div>
+      {error && <ErrorBox>{error}</ErrorBox>}
+      {msg && <p className="px-1 text-sm text-soft">{msg}</p>}
+      {wmReady && (
+        <label className="card flex min-h-11 items-center gap-3 px-3 text-sm">
+          <input
+            type="checkbox"
+            className="h-5 w-5"
+            checked={wmOn}
+            onChange={(e) => {
+              setWmOn(e.target.checked);
+              saveLocal("pf.gallery.wm", e.target.checked);
+            }}
+          />
+          <span className="flex-1">💧 mit Wasserzeichen herunterladen</span>
+          <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
+        </label>
+      )}
+      {sets === null && !error && <p className="px-1 text-sm text-muted">Lade …</p>}
+      {sets?.length === 0 && (
+        <div className="card space-y-2 p-4 text-sm text-muted">
+          <p className="text-base font-medium text-soft">Noch keine Sets zum Prüfen.</p>
+          <p>
+            In der{" "}
+            <Link href="/galerie" className="text-accent underline">
+              Galerie
+            </Link>{" "}
+            auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check verschieben</b>.
+          </p>
+          <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter.</p>
+        </div>
+      )}
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {sets?.map((s) => {
+          const open = s.count - s.kept;
+          const finished = s.count > 0 && open === 0;
+          return (
+            <li key={s.name} className="card overflow-hidden">
+              <button type="button" className="flex w-full items-stretch gap-3 p-3 text-left" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
+                <span className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-bg">
+                  {s.cover ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={fileUrl(s.name, s.cover, { thumb: "1" })} alt="" loading="lazy" className="h-full w-full object-cover" />
+                  ) : (
+                    <span className="text-3xl" aria-hidden>
+                      {s.count ? "🎬" : "📁"}
+                    </span>
+                  )}
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+                  <span className="truncate font-medium">{s.name}</span>
+                  <span className="text-xs text-muted">
+                    {files(s.count)}
+                    {s.bytes ? ` · ${size(s.bytes)}` : ""}
+                  </span>
+                  <span className="block h-1.5 overflow-hidden rounded-full bg-line" aria-hidden>
+                    <span className="block h-full bg-emerald-500" style={{ width: `${s.count ? (s.kept / s.count) * 100 : 0}%` }} />
+                  </span>
+                  <span className={`text-xs ${finished ? "text-emerald-400" : "text-soft"}`}>
+                    {!s.count ? "leer" : finished ? "✓ fertig geprüft" : s.kept ? `${open} offen · ${s.kept} ✓` : "noch nicht geprüft"}
+                    {s.trash ? ` · ${s.trash} ✗` : ""}
+                  </span>
+                </span>
+              </button>
+              <div className="grid grid-cols-[1fr_1fr_auto] gap-2 px-3 pb-3">
+                <button type="button" className="btn btn-primary" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
+                  {finished ? "Ansehen" : s.kept ? "▶ Weiter" : "▶ Prüfen"}
+                </button>
+                {s.count ? (
+                  <a className="btn btn-ghost" href={zipUrl(s.name)} download>
+                    ⬇ ZIP{wm ? " 💧" : ""}
+                  </a>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  className="btn btn-danger px-3"
+                  disabled={busy}
+                  aria-label={`Set ${s.name} löschen`}
+                  onClick={() => {
+                    if (window.confirm(`Set „${s.name}“ mit ${files(s.count)} endgültig löschen?\n\nVorher herunterladen, wenn du die Bilder noch brauchst.`)) act({ action: "delete-set", set: s.name }, `Set „${s.name}“ gelöscht`);
+                  }}
+                >
+                  🗑
+                </button>
+              </div>
+              {s.trash > 0 && (
+                <button
+                  type="button"
+                  className="w-full border-t border-line px-3 py-2 text-left text-xs text-muted"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`${files(s.trash)} aus „${s.name}“ endgültig löschen?`)) act({ action: "purge", set: s.name }, "Papierkorb geleert");
+                  }}
+                >
+                  🗑 {files(s.trash)} aussortiert – tippen zum endgültigen Löschen (sonst automatisch nach 7 Tagen)
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </main>
+  );
+}

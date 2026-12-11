@@ -155,6 +155,20 @@ Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; B
 
 **LoRA-Reihenfolge:** Überall, wo LoRAs zur Auswahl stehen, kommen die zuletzt über die App heruntergeladenen zuerst (Datum aus `model-links.json`), danach alle übrigen alphabetisch.
 
+### Check ✅: Sets aussortieren und herunterladen
+
+Tab **✅ Check** (ganz rechts, neben Fotos). Fertige Sets wandern aus der Galerie dorthin: **Galerie → Verwalten** →
+
+- Ordner im Filter gewählt → **„✅ Ordner … nach Check verschieben“**,
+- oder **„📁 Ganze Ordner auswählen“** → Ordner anhaken → **„✅ N Ordner nach Check verschieben“** (jeder Ordner wird ein eigenes Set, `wai/2026-12-09` → `wai_2026-12-09`),
+- oder einzelne Bilder antippen → **✅** unten in der Leiste (fragt nach dem Set-Namen; ein vorhandenes Set wird ergänzt).
+
+Die Dateien verschwinden aus der Galerie (Favoriten bleiben unter ⭐) und liegen dann in `DATA_DIR/check/<Set>/` – im Server-Modus auf dem Server, unabhängig vom Pod.
+
+Im Check-Tab steht jedes Set als Karte mit Fortschritt, **▶ Prüfen**, **⬇ ZIP** und 🗑. „Prüfen“ zeigt ein Bild (oder Video) nach dem anderen: **✗ rot = aussortieren**, **✓ grün = behalten**. Am Handy liegen die Knöpfe unten am Daumen, am iPad/quer rechts neben dem Bild. Wischen geht auch (links = ✗, rechts = ✓), ebenso Tastatur (← / → , Z = zurück). **↩ Zurück** nimmt die letzte Entscheidung zurück, **Später ›** überspringt. Die Prüfung lässt sich jederzeit schließen und später fortsetzen. **⬇ ZIP** gibt es in der Karte, während der Prüfung oben rechts und am Ende – enthalten ist immer alles, was nicht aussortiert wurde (auf Wunsch mit 💧 Wasserzeichen).
+
+Aussortierte Dateien liegen noch 7 Tage im Papierkorb des Sets (`.trash`), danach löscht die App sie; „tippen zum endgültigen Löschen“ leert ihn sofort. 🗑 an der Karte löscht das ganze Set.
+
 ### 6e. Bild animieren (Wan 2.2, bei Bedarf)
 
 Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps, mit RIFE 32 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
