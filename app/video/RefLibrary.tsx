@@ -12,7 +12,9 @@ import {
   cleanLibName,
   libFolders,
   libNameError,
-  libraryListText,
+  libraryGuideText,
+  LIB_DESC_MAX,
+  cleanLibDesc,
   nameFromFile,
   normName,
   sortByName,
@@ -113,7 +115,7 @@ export function useRefLibrary() {
     return added;
   };
 
-  const patch = (id: string, p: Partial<Pick<LibRef, "name" | "folder">>) => {
+  const patch = (id: string, p: Partial<Pick<LibRef, "name" | "folder" | "desc">>) => {
     const cur = latest.current;
     if (cur) commit({ ...cur, items: cur.items.map((it) => (it.id === id ? { ...it, ...p } : it)) });
   };
@@ -260,10 +262,14 @@ export function RefLibraryPanel({
   }, [tabs, known]);
 
   const copyList = async () => {
-    const text = libraryListText(items);
+    const text = libraryGuideText(items);
     try {
       await navigator.clipboard.writeText(text);
-      setNote("Namensliste kopiert – bei Claude einfügen, dann schreibt er die Prompts gleich mit den richtigen Namen.");
+      const bare = items.filter((it) => !it.desc).length;
+      setNote(
+        `Anleitung mit ${items.length} Namen kopiert – bei Claude einfügen (als Projektanweisung oder erste Nachricht). Nach neuen Referenzen einfach nochmal kopieren und einfügen.` +
+          (bare ? ` ${bare} Referenzen haben noch keine Beschreibung (✎ antippen): Claude sieht die Bilder nicht und kennt dann nur den Namen.` : ""),
+      );
       setListText(null);
     } catch {
       setListText(text);
@@ -400,7 +406,7 @@ export function RefLibraryPanel({
         <div className="flex flex-wrap gap-2">
           {items.length > 0 && (
             <button type="button" className="btn btn-ghost min-h-10 flex-1 px-3 text-sm" onClick={copyList}>
-              📋 Namensliste für Claude
+              📋 Anleitung für Claude
             </button>
           )}
           {items.length > 0 && (
@@ -422,7 +428,7 @@ export function RefLibraryPanel({
           )}
         </div>
         {listText !== null && (
-          <textarea className="input min-h-32 text-xs" readOnly value={listText} onFocus={(e) => e.currentTarget.select()} aria-label="Namensliste zum Kopieren" />
+          <textarea className="input min-h-32 text-xs" readOnly value={listText} onFocus={(e) => e.currentTarget.select()} aria-label="Anleitung zum Kopieren" />
         )}
       </div>
 
@@ -468,21 +474,30 @@ function EditSheet({
   others: LibRef[];
   folders: string[];
   position: string;
-  onPatch: (p: Partial<Pick<LibRef, "name" | "folder">>) => void;
+  onPatch: (p: Partial<Pick<LibRef, "name" | "folder" | "desc">>) => void;
   onNewFolder: (name: string) => void;
   onRemove: () => void;
   onStep: (dir: -1 | 1) => void;
   onClose: () => void;
 }) {
   const [name, setName] = useState(item.name);
+  const [desc, setDesc] = useState(item.desc ?? "");
   const [copied, setCopied] = useState(false);
   const clean = cleanLibName(name);
   const problem = normName(clean) === normName(item.name) && clean ? null : libNameError(clean, others);
-  /** Namen übernehmen; false = ungültig (Feld bleibt offen) */
+  /** Name und Beschreibung übernehmen; false = Name ungültig (Feld bleibt offen) */
   const commitName = () => {
     if (problem) return false;
-    if (clean !== item.name) onPatch({ name: clean });
+    const p: Partial<Pick<LibRef, "name" | "desc">> = {};
+    if (clean !== item.name) p.name = clean;
+    const d = cleanLibDesc(desc);
+    if (d !== (item.desc ?? "")) p.desc = d || undefined;
+    if (Object.keys(p).length) onPatch(p);
     return true;
+  };
+  const commitDesc = () => {
+    const d = cleanLibDesc(desc);
+    if (d !== (item.desc ?? "")) onPatch({ desc: d || undefined });
   };
   const src = viewUrl(inputFile(item.filename));
   const folderOptions = [...new Set([...folders, ...(item.folder ? [item.folder] : [])])];
@@ -522,6 +537,18 @@ function EditSheet({
             <input className="input" value={name} maxLength={LIB_NAME_MAX} autoFocus onChange={(e) => setName(e.target.value)} onBlur={commitName} enterKeyHint="next" />
           </label>
           {problem && <p className="text-xs text-red-300">{problem}</p>}
+          <label className="block space-y-1 text-sm font-medium text-soft">
+            Beschreibung für Claude <span className="font-normal text-muted">(optional)</span>
+            <input
+              className="input"
+              value={desc}
+              maxLength={LIB_DESC_MAX}
+              placeholder="z. B. blonde Frau, Schuluniform, Ganzkörper von vorne"
+              onChange={(e) => setDesc(e.target.value)}
+              onBlur={commitDesc}
+              enterKeyHint="next"
+            />
+          </label>
           <label className="block space-y-1 text-sm font-medium text-soft">
             Ordner
             <select

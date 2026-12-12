@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { buildWorkflow as buildH3 } from "@/lib/builders/h3";
 import { H3_DIT_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
 import { parseVideoBatch, settingsForItem, splitClipHead } from "@/lib/h3batch";
@@ -8,6 +10,8 @@ import {
   cleanLibrary,
   cleanPick,
   libNameError,
+  LIB_GUIDE,
+  libraryGuideText,
   libraryListText,
   nameFromFile,
   parseRefsLine,
@@ -135,12 +139,37 @@ describe("Ref-Bibliothek: Referenzen für einen Prompt", () => {
     expect(cleanPick(["2", "9", "2", 7], ok)).toEqual(["2"]);
   });
 
-  it("Namensliste für Claude ist nach Ordnern gegliedert", () => {
-    const text = libraryListText(LIB);
-    expect(text).toContain("Charaktere: Lena Kleid, Mia Bikini, Mia Uniform");
-    expect(text).toContain("Settings: Strand Abend");
-    expect(text).toContain("Ohne Ordner: Tanz (Video)");
-    expect(text).toContain("Refs: Name 1, Name 2");
+  it("Namensliste für Claude: nach Ordnern, eine Zeile pro Referenz, mit Beschreibung", () => {
+    const lib = LIB.map((it) => (it.name === "Mia Uniform" ? { ...it, desc: "blonde Frau, Schuluniform" } : it));
+    const text = libraryListText(lib);
+    expect(text).toContain("Charaktere:\n- Lena Kleid\n- Mia Bikini\n- Mia Uniform — blonde Frau, Schuluniform");
+    expect(text).toContain("Settings:\n- Strand Abend");
+    expect(text).toContain("Ohne Ordner:\n- Tanz (Video)");
+    expect(libraryGuideText(lib)).toBe(`${LIB_GUIDE}\n\n${text}`);
+  });
+
+  it("Beschreibung bleibt beim Speichern erhalten und wird gesäubert", () => {
+    const out = cleanLibrary([{ ...LIB[0], desc: "  blonde   Frau\nUniform " }, LIB[1]])!;
+    expect(out[0].desc).toBe("blonde Frau Uniform");
+    expect("desc" in out[1]).toBe(false);
+  });
+
+  it("Anleitung steht wortgleich in der Doku", () => {
+    const doc = readFileSync(path.join(import.meta.dirname, "../docs/claude-ref-bibliothek.md"), "utf8");
+    expect(doc).toContain(LIB_GUIDE);
+  });
+
+  it("Beispiel aus der Anleitung läuft durch den Batch-Parser", () => {
+    const example = LIB_GUIDE.slice(LIB_GUIDE.indexOf("Clip 12")).replace("(... die übrigen Blöcke ...)", "detailed_description:\nShe walks.\n\noverall_soundscape:\nWaves, no dialogue, no speech, no voices.");
+    const two = "```\n" + example + "\n---\nClip 13\n\nRefs: keine\n\nsummary:\nAn empty beach.\n```";
+    const res = parseVideoBatch(two, { mode: "REF2VA", noDialogue: true, library: LIB, pick: ["c"], source: "tabs" });
+    expect(res.errors).toEqual([]);
+    expect(res.items.map((i) => [i.name, i.duration, i.refNames])).toEqual([
+      ["Clip 12", 8, ["Mia Uniform", "Strand Abend"]],
+      ["Clip 13", null, []],
+    ]);
+    expect(res.items[0].blocks!.subject_definitions).toBe("<Subject 1> is the woman from <Picture 1>.");
+    expect(res.items[0].blocks!.summary).toContain("from <Picture 2> at sunset");
   });
 });
 

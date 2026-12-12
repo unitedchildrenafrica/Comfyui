@@ -95,6 +95,8 @@ export interface LibRef extends H3Ref {
   name: string;
   /** Ordner zum Sortieren („Charaktere“, „Settings“ …), leer = ohne Ordner */
   folder: string;
+  /** Kurze Beschreibung für Claude (was die Referenz zeigt) – steht nur in der Namensliste */
+  desc?: string;
   addedAt?: number;
 }
 

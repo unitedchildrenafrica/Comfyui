@@ -28,6 +28,10 @@ export function cleanLibName(input: unknown): string {
   return input.replace(/[<>,;|"\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LIB_NAME_MAX).trim();
 }
 
+export const LIB_DESC_MAX = 160;
+/** Beschreibung für Claude: eine Zeile, gekürzt */
+export const cleanLibDesc = (input: unknown) => (typeof input === "string" ? input.replace(/\s+/g, " ").trim().slice(0, LIB_DESC_MAX).trim() : "");
+
 export const cleanLibFolder = (input: unknown) => (typeof input === "string" ? input.replace(/[<>\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LIB_FOLDER_MAX).trim() : "");
 
 /** Darf eine Referenz so heißen? Fehlertext oder null */
@@ -215,24 +219,59 @@ export function libFolders(library: { folder: string }[]): string[] {
 export const sortByName = <T extends { name: string }>(items: T[]) => [...items].sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true, sensitivity: "base" }));
 
 /**
- * Namensliste zum Einfügen bei Claude: damit die Prompts gleich mit den richtigen Namen
- * geschrieben werden.
+ * Anleitung für den Claude-Chat, der die Prompts schreibt: wie Referenzen aus der Bibliothek
+ * angegeben werden. Steht wortgleich in docs/claude-ref-bibliothek.md (Test prüft das).
  */
+export const LIB_GUIDE = `ANLEITUNG: Referenzen aus meiner Ref-Bibliothek
+
+Ich erzeuge Videos mit MiniMax H3 über meine eigene App. Dort liegt eine Ref-Bibliothek: Bilder, Videos und Audios, jedes mit einem festen Namen. Die Liste steht ganz unten. Deine bisherigen Regeln für den Prompt (Blöcke, Dialog-Format usw.) gelten unverändert. Neu ist nur, wie du Referenzen angibst.
+
+SO GIBST DU REFERENZEN AN
+1. Direkt unter die Zeile "Clip <Nummer>" gehört bei jedem Clip eine Zeile
+   Refs: Name 1, Name 2, Name 3
+   mit allen Referenzen, die dieser Clip braucht, durch Komma getrennt. Braucht ein Clip keine, schreib "Refs: keine". Die Zeile fehlt nie. Nur wenn ich für einen Clip ausdrücklich einen Ref-Tab nenne, steht dort stattdessen "Ref-Tab <Nummer>" und im Prompt wie früher <Picture 1> usw. – nie beides im selben Clip.
+2. Im Prompt-Text nennst du eine Referenz mit ihrem Namen in spitzen Klammern, z. B. <Mia Uniform>. Schreib nicht <Picture 1>, <Video 1> oder <Audio 1>: Die App rechnet die Namen selbst in diese Nummern um.
+3. Jede Referenz aus der Refs-Zeile kommt im Prompt mindestens einmal als <Name> vor, damit das Modell weiß, wofür sie da ist. Umgekehrt steht jeder <Name> aus dem Prompt auch in der Refs-Zeile.
+4. <Subject 1>, (S1), <d>...</d> und alle anderen Tags bleiben, wie du sie kennst.
+5. Optional darunter eine Zeile "Dauer 8" (Sekunden, 2 bis 15), wenn der Clip eine eigene Länge braucht.
+
+GRENZEN PRO CLIP
+- Höchstens 9 Bilder, 3 Videos und 3 Audios, zusammen höchstens 12 Dateien.
+- Ein Audio braucht mindestens ein Bild im selben Clip.
+- Nimm nur, was im Clip wirklich zu sehen oder zu hören ist. Die Bibliothek ist viel größer als ein Clip.
+
+NAMEN
+- Schreib die Namen genau wie in der Liste. Erfinde keine neuen und wandle keine ab: Ein unbekannter Name stoppt den Clip.
+- Du siehst die Dateien nicht. Was eine Referenz zeigt, steht in der Liste hinter dem Gedankenstrich. Fehlt die Beschreibung und der Name reicht dir nicht, frag mich, statt zu raten.
+- Fehlt für eine Szene eine passende Referenz, sag es mir in einem Satz vor dem ersten Clip und schreib den Clip ohne sie.
+- Die Überschriften in der Liste (Charaktere, Settings ...) sind nur Ordner und gehören nicht zum Namen. "(Video)" und "(Audio)" hinter einem Namen gehören auch nicht dazu.
+
+MEHRERE CLIPS
+Schreib die Clips nacheinander in einen Code-Block. Jeder beginnt mit seiner Zeile "Clip <Nummer>", zwischen zwei Clips steht eine Zeile mit ---.
+
+BEISPIEL (zeigt nur die Schreibweise der Referenzen, den Rest schreibst du wie gewohnt)
+Clip 12
+Refs: Mia Uniform, Strand Abend
+Dauer 8
+
+subject_definitions:
+<Subject 1> is the woman from <Mia Uniform>.
+
+summary:
+<Subject 1> walks along the beach from <Strand Abend> at sunset.
+(... die übrigen Blöcke ...)`;
+
+/** Namen der Bibliothek nach Ordnern, eine Referenz pro Zeile, mit Beschreibung falls vorhanden */
 export function libraryListText(library: LibRef[]): string {
   const kind = (it: LibRef) => (it.kind === "image" ? "" : it.kind === "video" ? " (Video)" : " (Audio)");
-  const lines = libFolders(library).map((folder) => {
-    const names = sortByName(library.filter((it) => it.folder === folder)).map((it) => `${it.name}${kind(it)}`);
-    return `${folder || "Ohne Ordner"}: ${names.join(", ")}`;
-  });
-  return [
-    "Meine Ref-Bibliothek (Namen genau so verwenden):",
-    ...lines,
-    "",
-    "Pro Clip höchstens 9 Bilder, 3 Videos und 3 Audios. Über jeden Clip eine Zeile",
-    "„Refs: Name 1, Name 2, …“ schreiben – die Reihenfolge ergibt <Picture 1>, <Picture 2> … (Videos: <Video 1> …, Audios: <Audio 1> …).",
-    "Im Prompt-Text entweder diese Tags benutzen oder direkt den Namen in spitzen Klammern, z. B. <Name 1>.",
-  ].join("\n");
+  const blocks = libFolders(library).map((folder) =>
+    [`${folder || "Ohne Ordner"}:`, ...sortByName(library.filter((it) => it.folder === folder)).map((it) => `- ${it.name}${kind(it)}${it.desc ? ` — ${it.desc}` : ""}`)].join("\n"),
+  );
+  return ["MEINE REF-BIBLIOTHEK (ersetzt jede ältere Liste)", ...blocks].join("\n\n");
 }
+
+/** Alles zum Einfügen bei Claude: Anleitung + aktuelle Namensliste */
+export const libraryGuideText = (library: LibRef[]) => `${LIB_GUIDE}\n\n${libraryListText(library)}`;
 
 const KINDS = new Set(["image", "audio", "video"]);
 const MODES = new Set(["video", "audio", "video_audio"]);
@@ -251,6 +290,7 @@ export function cleanLibrary(input: unknown): LibRef[] | null {
       id: r.id,
       name: uniqueLibName(cleanLibName(r.name) || nameFromFile(r.filename), items),
       folder: cleanLibFolder(r.folder),
+      ...(cleanLibDesc(r.desc) ? { desc: cleanLibDesc(r.desc) } : {}),
       kind: r.kind as H3Ref["kind"],
       filename: r.filename,
     };
