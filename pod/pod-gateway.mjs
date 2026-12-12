@@ -10,6 +10,7 @@ import { timingSafeEqual } from "node:crypto";
 const PORT = Number(process.env.GATEWAY_PORT || 18189);
 const SECRET = process.env.POD_SECRET || "";
 const COMFY = new URL(process.env.COMFY_URL || "http://127.0.0.1:18188");
+const POD_ID = (process.env.POD_ID || "").replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 64);
 const APP = new URL(process.env.APP_URL || "http://127.0.0.1:3000");
 
 if (SECRET.length < 16) {
@@ -46,7 +47,8 @@ function forwardHeaders(req, target) {
 const server = http.createServer((req, res) => {
   if (req.url === "/_health") {
     res.writeHead(200, { "content-type": "text/plain" });
-    return res.end("ok");
+    // mit Pod-Kennung: so sieht ein anderer Pod, dass diese feste Adresse schon vergeben ist
+    return res.end(POD_ID ? `ok ${POD_ID}` : "ok");
   }
   const r = route(req);
   if (!r) {

@@ -72,11 +72,19 @@ export function getOnlinePods(): PodInfo[] {
   return load().pods.filter((p) => isOnline(p));
 }
 
+/** So lange nach dem letzten Lebenszeichen (kommt alle ~60 s) gilt eine Adresse als vergeben */
+export const URL_HOLD_MS = 90_000;
+
 /** Anmeldung bzw. Lebenszeichen eines Pods. changed = neu oder neue Tunnel-Adresse. */
 export async function registerPod(input: { id: string; url: string; gpu?: string; kind: PodKind; autoDelete?: AutoDelete | null }) {
   const r = load();
   const now = Date.now();
   const prev = r.pods.find((p) => p.id === input.id);
+  // Feste Tunnel-Adresse (gpu.…/gpu2.…): Meldet sich ein zweiter Pod mit einer Adresse, die ein anderer
+  // gerade benutzt, würde Cloudflare die Anfragen auf beide verteilen. Wer zuerst da war, behält sie –
+  // der zweite bekommt „conflict“ und weicht auf seine nächste Adresse aus (pod/start-frontend.sh).
+  const clash = r.pods.find((p) => p.id !== input.id && p.url === input.url && now - p.lastSeen < URL_HOLD_MS);
+  if (clash) return { changed: false, pod: null, conflict: clash.id };
   const changed = !prev || prev.url !== input.url;
   const pod: PodInfo = {
     id: input.id,
@@ -97,7 +105,7 @@ export async function registerPod(input: { id: string; url: string; gpu?: string
   r.pods = r.pods.filter((p) => p === pod || now - p.lastSeen < 24 * 3600_000);
   await persist();
   if (changed) notify(pod.id);
-  return { changed, pod };
+  return { changed, pod, conflict: null };
 }
 
 export async function setPodPin(id: string, pin: PodRole | null) {

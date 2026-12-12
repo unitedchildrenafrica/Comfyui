@@ -23,6 +23,10 @@
 #   POD_SECRET          gemeinsames Geheimnis mit dem Server (steht in /etc/pod-frontend.env)
 #   CF_GPU_TUNNEL_TOKEN optional – fester Tunnel für den Pod, sonst Zufalls-Adresse (Quick Tunnel)
 #   GPU_PUBLIC_URL      nur mit CF_GPU_TUNNEL_TOKEN, z. B. https://gpu.comfyusel.uk
+#   CF_GPU_TUNNEL_TOKEN_2 + GPU_PUBLIC_URL_2 (auch _3, _4)  optional – weitere feste Tunnel für einen
+#                       zweiten Pod, z. B. https://gpu2.comfyusel.uk. Alle Variablen stehen in jedem Pod;
+#                       jeder Pod nimmt sich beim Start eine freie Adresse („bilder“-Pods zuerst die zweite).
+#                       Sind alle belegt, gibt es die Zufalls-Adresse.
 #   POD_KIND            bilder | video | alles – kommt aus setup.sh (gemerkt in /workspace/.pod-kind).
 #                       Laufen zwei Pods, macht der „bilder“-Pod die Bilder und der andere die Videos.
 #   POD_ID              optional – Kennung des Pods beim Server, Standard: Hostname
@@ -184,13 +188,22 @@ fi
 # --- Server-Modus: Gateway + Tunnel + Anmeldung beim Server ------------------------
 if [ "$AGENT" = 1 ]; then
   GATEWAY_PORT="${GATEWAY_PORT:-18189}"
+  # Setup-Art (bilder/video/alles) und Kennung, damit der Server mehrere Pods auseinanderhält
+  KIND_FILE=/workspace/.pod-kind
+  if [ -n "${POD_KIND:-}" ]; then echo "$POD_KIND" > "$KIND_FILE" 2>/dev/null || true; fi
+  POD_KIND="${POD_KIND:-$(cat "$KIND_FILE" 2>/dev/null || echo alles)}"
+  case "$POD_KIND" in bilder|video|alles) ;; *) POD_KIND=alles ;; esac
+  POD_ID="${POD_ID:-$(hostname 2>/dev/null)}"
+  POD_ID=$(printf '%s' "$POD_ID" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-64)
+  POD_ID="${POD_ID:-pod-$RANDOM}"
+  log "Pod-Kennung $POD_ID · Setup „$POD_KIND“"
   [ -n "${CF_TUNNEL_TOKEN:-}" ] && log "Hinweis: CF_TUNNEL_TOKEN wird ignoriert – der Tunnel für $PUBLIC_URL läuft jetzt auf dem Server."
 
   stop_pid gateway
   log "Starte Pod-Gateway auf 127.0.0.1:$GATEWAY_PORT …"
   (
     set +e
-    export POD_SECRET COMFY_URL GATEWAY_PORT APP_URL="http://127.0.0.1:$PORT"
+    export POD_SECRET COMFY_URL GATEWAY_PORT POD_ID APP_URL="http://127.0.0.1:$PORT"
     while true; do
       node "$APP_DIR/pod-gateway.mjs" >> "$LOG_DIR/gateway.log" 2>&1 || true
       sleep 3
@@ -204,22 +217,69 @@ if [ "$AGENT" = 1 ]; then
   # http2 (TCP 443) statt quic (UDP 7844): manche Vast-Rechner lassen kein UDP raus –
   # dann bekommt der Quick Tunnel zwar eine Adresse, die aber ins Leere führt (HTTP 530).
   CF_PROTOCOL="${CF_PROTOCOL:-http2}"
-  if [ -n "${CF_GPU_TUNNEL_TOKEN:-}" ]; then
-    GPU_URL="${GPU_PUBLIC_URL:-}"
-    [ -z "$GPU_URL" ] && { log "FEHLER: GPU_PUBLIC_URL fehlt (z. B. https://gpu.comfyusel.uk)"; exit 1; }
-    log "Starte festen Pod-Tunnel → $GPU_URL"
-    TUNNEL_CMD=(cloudflared tunnel --no-autoupdate --protocol "$CF_PROTOCOL" run --token "$CF_GPU_TUNNEL_TOKEN")
+  # Feste Pod-Tunnel („Plätze“): CF_GPU_TUNNEL_TOKEN + GPU_PUBLIC_URL, für weitere Pods …_2, _3, _4
+  SLOT_TOKENS=(); SLOT_URLS=()
+  add_slot() {
+    [ -n "$1" ] || return 0
+    [ -n "$2" ] || { log "FEHLER: zu $3 fehlt die Adresse $4 (z. B. https://gpu.comfyusel.uk)"; exit 1; }
+    SLOT_TOKENS+=("$1"); SLOT_URLS+=("${2%/}")
+  }
+  add_slot "${CF_GPU_TUNNEL_TOKEN:-}" "${GPU_PUBLIC_URL:-}" CF_GPU_TUNNEL_TOKEN GPU_PUBLIC_URL
+  for i in 2 3 4; do
+    t="CF_GPU_TUNNEL_TOKEN_$i"; u="GPU_PUBLIC_URL_$i"
+    add_slot "${!t:-}" "${!u:-}" "$t" "$u"
+  done
+  # Reihenfolge: „bilder“-Pods fangen beim zweiten Platz an – so kommen sich ein Bilder- und ein
+  # Video-Pod, die gleichzeitig starten, gar nicht erst in die Quere.
+  SLOT_ORDER=()
+  for i in "${!SLOT_URLS[@]}"; do SLOT_ORDER+=("$i"); done
+  if [ "$POD_KIND" = bilder ] && [ "${#SLOT_ORDER[@]}" -ge 2 ]; then SLOT_ORDER[0]=1; SLOT_ORDER[1]=0; fi
+  SLOT_FILE="$RUN_DIR/tunnel-slot"
+  # Wer benutzt eine feste Adresse gerade? leer = niemand, sonst die Pod-Kennung aus /_health des Gateways
+  holder() {
+    local out code
+    out=$(curl -s -m 10 -w '\n%{http_code}' "$1/_health" 2>/dev/null) || true
+    code=${out##*$'\n'}
+    [ "$code" = 200 ] || return 0
+    out=${out%$'\n'*}; out=${out#ok}; out=${out# }
+    echo "${out:-?}"
+  }
+  # Ersten freien Platz ausgeben ($1 = Platz, der übersprungen wird), sonst „quick“
+  pick_slot() {
+    local i h
+    for i in "${SLOT_ORDER[@]}"; do
+      [ "$i" = "${1:-}" ] && continue
+      h=$(holder "${SLOT_URLS[$i]}")
+      if [ -z "$h" ] || [ "$h" = "$POD_ID" ]; then echo "$i"; return 0; fi
+    done
+    echo quick
+  }
+  SLOT=$(pick_slot)
+  echo "$SLOT" > "$SLOT_FILE"
+  if [ "$SLOT" != quick ]; then
+    log "Starte festen Pod-Tunnel → ${SLOT_URLS[$SLOT]}"
+  elif [ "${#SLOT_URLS[@]}" -gt 0 ]; then
+    log "Alle festen Pod-Adressen sind von anderen Pods belegt – nehme eine Zufalls-Adresse (Quick Tunnel) …"
   else
-    GPU_URL=""
     log "Starte Pod-Tunnel mit Zufalls-Adresse (Quick Tunnel) …"
-    TUNNEL_CMD=(cloudflared tunnel --no-autoupdate --protocol "$CF_PROTOCOL" --url "http://127.0.0.1:$GATEWAY_PORT")
   fi
+  # Der Platz steht in $SLOT_FILE: Meldet der Server „Adresse belegt“, trägt die Anmelde-Schleife
+  # unten den nächsten ein und beendet cloudflared – diese Schleife startet dann den passenden Tunnel.
+  run_tunnel() {
+    local slot
+    slot=$(cat "$SLOT_FILE" 2>/dev/null || echo quick)
+    if [ "$slot" != quick ] && [ -n "${SLOT_TOKENS[$slot]:-}" ]; then
+      cloudflared tunnel --no-autoupdate --protocol "$CF_PROTOCOL" run --token "${SLOT_TOKENS[$slot]}"
+    else
+      cloudflared tunnel --no-autoupdate --protocol "$CF_PROTOCOL" --url "http://127.0.0.1:$GATEWAY_PORT"
+    fi
+  }
   (
     set +e
     wait_s=3
     while true; do
       before=$(wc -l < "$LOG_DIR/tunnel.log" 2>/dev/null || echo 0)
-      "${TUNNEL_CMD[@]}" >> "$LOG_DIR/tunnel.log" 2>&1 || true
+      run_tunnel >> "$LOG_DIR/tunnel.log" 2>&1 || true
       # Quick Tunnel abgelehnt (429 = zu viele Anfragen von dieser IP): nicht alle 3 s nachfragen –
       # das hält die Sperre nur aufrecht. Wartezeit verdoppeln (30 s … 10 min), bei Erfolg zurück auf 3 s.
       if tail -n +"$((before + 1))" "$LOG_DIR/tunnel.log" | grep -q "status 429"; then
@@ -254,18 +314,9 @@ if [ "$AGENT" = 1 ]; then
   stop_pid heartbeat
   GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1 | tr -d '"' || true)
   GPU_NAME="${GPU_NAME:-GPU}"
-  # Setup-Art (bilder/video/alles) und Kennung, damit der Server mehrere Pods auseinanderhält
-  KIND_FILE=/workspace/.pod-kind
-  if [ -n "${POD_KIND:-}" ]; then echo "$POD_KIND" > "$KIND_FILE" 2>/dev/null || true; fi
-  POD_KIND="${POD_KIND:-$(cat "$KIND_FILE" 2>/dev/null || echo alles)}"
-  case "$POD_KIND" in bilder|video|alles) ;; *) POD_KIND=alles ;; esac
-  POD_ID="${POD_ID:-$(hostname 2>/dev/null)}"
-  POD_ID=$(printf '%s' "$POD_ID" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-64)
-  POD_ID="${POD_ID:-pod-$RANDOM}"
-  log "Pod-Kennung $POD_ID · Setup „$POD_KIND“"
   : > "$LOG_DIR/heartbeat.log"
   (
-    export VPS_URL POD_SECRET GPU_URL GPU_NAME LOG_DIR POD_ID POD_KIND RUN_DIR
+    export VPS_URL POD_SECRET GPU_NAME LOG_DIR POD_ID POD_KIND RUN_DIR
     # Kein Abbruch bei Fehlern: „noch keine Adresse“ (grep findet nichts) ist hier normal
     set +e +o pipefail
     ok=0
@@ -280,7 +331,9 @@ if [ "$AGENT" = 1 ]; then
       [ "$code" = 200 ]
     }
     while true; do
-      url="${GPU_URL:-$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/tunnel.log" | tail -1)}"
+      slot=$(cat "$SLOT_FILE" 2>/dev/null || echo quick)
+      if [ "$slot" != quick ] && [ -n "${SLOT_URLS[$slot]:-}" ]; then url="${SLOT_URLS[$slot]}"
+      else url=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/tunnel.log" | tail -1); fi
       if [ -n "$url" ] && ! reachable "$url"; then
         bad=$((bad + 1))
         echo " $(date '+%H:%M:%S') $url ist von außen nicht erreichbar ($bad×)" >> "$LOG_DIR/heartbeat.log"
@@ -302,10 +355,26 @@ if [ "$AGENT" = 1 ]; then
           hint=$(grep -E "ERR|429|Too Many|failed" "$LOG_DIR/tunnel.log" | tail -1 | cut -c1-200)
           echo " $(date '+%H:%M:%S') warte auf Tunnel-Adresse …${hint:+ letzter Tunnel-Fehler: $hint}" >> "$LOG_DIR/heartbeat.log"
         fi
-      elif curl -fsS -m 20 -X POST "$VPS_URL/api/pod/register" -H "x-pod-secret: $POD_SECRET" \
-          -H "content-type: application/json" -d "{\"url\":\"$url\",\"gpu\":\"$GPU_NAME\",\"id\":\"$POD_ID\",\"kind\":\"$POD_KIND\",\"idle\":$(cat "$RUN_DIR/idle.json" 2>/dev/null || echo null)}" >> "$LOG_DIR/heartbeat.log" 2>&1; then
-        echo " $(date '+%H:%M:%S') $url" >> "$LOG_DIR/heartbeat.log"
-        ok=1
+      else
+        code=$(curl -sS -m 20 -o "$RUN_DIR/register.out" -w '%{http_code}' -X POST "$VPS_URL/api/pod/register" -H "x-pod-secret: $POD_SECRET" \
+          -H "content-type: application/json" -d "{\"url\":\"$url\",\"gpu\":\"$GPU_NAME\",\"id\":\"$POD_ID\",\"kind\":\"$POD_KIND\",\"idle\":$(cat "$RUN_DIR/idle.json" 2>/dev/null || echo null)}" 2>> "$LOG_DIR/heartbeat.log")
+        if [ "$code" = 200 ]; then
+          cat "$RUN_DIR/register.out" >> "$LOG_DIR/heartbeat.log" 2>/dev/null
+          echo " $(date '+%H:%M:%S') $url" >> "$LOG_DIR/heartbeat.log"
+          ok=1
+        elif [ "$code" = 409 ] && [ "$slot" != quick ]; then
+          # Zwei Pods auf derselben festen Adresse: der Server lässt nur den ersten zu → nächsten Platz nehmen
+          new=$(pick_slot "$slot")
+          if [ "$new" = quick ]; then where="eine Zufalls-Adresse"; else where="${SLOT_URLS[$new]}"; fi
+          echo " $(date '+%H:%M:%S') $url benutzt schon ein anderer Pod – wechsle auf $where" >> "$LOG_DIR/heartbeat.log"
+          echo "$new" > "$SLOT_FILE"
+          pkill -f "cloudflared tunnel --no-autoupdate --protocol" 2>/dev/null
+          ok=0
+          sleep 5
+          continue
+        else
+          echo " $(date '+%H:%M:%S') Anmeldung fehlgeschlagen (HTTP $code) $(head -c 200 "$RUN_DIR/register.out" 2>/dev/null)" >> "$LOG_DIR/heartbeat.log"
+        fi
       fi
       [ "$ok" = 1 ] && sleep 60 || sleep 5
     done

@@ -214,7 +214,16 @@ Beim ersten Mal fragt das Skript nach GitHub-Token, App-Passwort und dem bisheri
 
 **Zwei Pods gleichzeitig (Bilder + Videos):** Im Server-Modus können mehrere Pods angemeldet sein. Ein Pod mit `setup.sh bilder` macht automatisch die Bilder, der andere (`alles` oder `video`) die Videos – beides läuft parallel. Warteschlange und Galerie zeigen beide Pods, „Modelle laden“ fragt, auf welchen Pod. Unter **Setup → Pods** lässt sich die Rolle auch von Hand festlegen („Nur Bilder“ / „Nur Videos“). Läuft nur ein Pod, macht er beides wie bisher. Zählt ein neuer Pod Dateinamen wieder ab `00001`, bekommt die Kopie auf dem Server einen eindeutigen Namen – nichts wird überschrieben oder versteckt.
 
-In der App zeigt **Setup → Pods**, welche Pods verbunden sind. Optional geht statt der Zufalls-Adresse ein fester zweiter Tunnel: `CF_GPU_TUNNEL_TOKEN` + `GPU_PUBLIC_URL`.
+In der App zeigt **Setup → Pods**, welche Pods verbunden sind. Optional geht statt der Zufalls-Adresse ein fester Tunnel für den Pod (siehe unten).
+
+**Feste Pod-Tunnel (kein Warten auf den Gratis-Tunnel, kein „429“):** Im Cloudflare-Dashboard unter **Networking → Tunnels** pro Pod-Platz einen eigenen Tunnel anlegen (nicht den der App!), jeweils mit einer Route **Published application** → Service URL `http://localhost:18189`:
+
+| Tunnel | Adresse | Variablen im Vast-Template |
+|---|---|---|
+| `gpu-pod` | `gpu.comfyusel.uk` | `CF_GPU_TUNNEL_TOKEN`, `GPU_PUBLIC_URL=https://gpu.comfyusel.uk` |
+| `gpu-pod-2` | `gpu2.comfyusel.uk` | `CF_GPU_TUNNEL_TOKEN_2`, `GPU_PUBLIC_URL_2=https://gpu2.comfyusel.uk` |
+
+Alle vier Variablen stehen in **jedem** Pod (ein Template für alle). Beim Start nimmt sich jeder Pod selbst eine freie Adresse: `bilder`-Pods zuerst die zweite, alle anderen zuerst die erste; ist die Wunsch-Adresse schon von einem anderen Pod belegt, die andere. Erwischen zwei Pods trotzdem dieselbe (gleichzeitig gestartet), lässt der Server nur den ersten zu und der zweite wechselt von selbst (`heartbeat.log`: „… benutzt schon ein anderer Pod – wechsle auf …“). Sind alle festen Adressen belegt, gibt es wie bisher die Zufalls-Adresse. Weitere Plätze gehen mit `_3` und `_4`. Wird ein Pod gelöscht, ist seine Adresse nach spätestens 90 s wieder frei.
 
 Logs auf dem Server: `journalctl -u pod-frontend -f`. Auf dem Pod: `/workspace/logs/gateway.log`, `heartbeat.log`.
 

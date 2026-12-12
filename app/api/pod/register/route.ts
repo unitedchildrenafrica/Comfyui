@@ -17,6 +17,7 @@ function safeEqual(a: string, b: string) {
  * POST { url, gpu, id?, kind?, idle? } mit Header x-pod-secret. Ohne Login, aber nur mit dem Geheimnis.
  * id = stabile Kennung des Pods (mehrere Pods gleichzeitig), kind = Setup „bilder“ | „video“ | „alles“.
  * Alte Pods schicken beides nicht – sie zählen als ein Pod „alles“.
+ * 409 { conflict: true }: Die Adresse benutzt gerade ein anderer Pod (zwei Pods, ein fester Tunnel).
  */
 export async function POST(req: NextRequest) {
   if (!serverMode()) return Response.json({ error: "Nicht im Server-Modus" }, { status: 404 });
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => ({}))) as { url?: string; gpu?: string; id?: unknown; kind?: unknown; idle?: unknown };
   const url = body.url;
   if (!url || !/^https?:\/\/[^\s/]+/.test(url)) return Response.json({ error: "url fehlt" }, { status: 400 });
-  const { changed, pod } = await registerPod({
+  const { changed, pod, conflict } = await registerPod({
     id: cleanPodId(body.id),
     url: url.replace(/\/$/, ""),
     gpu: typeof body.gpu === "string" ? body.gpu.slice(0, 120) : undefined,
@@ -34,6 +35,8 @@ export async function POST(req: NextRequest) {
     // idle = Auto-Löschen-Stand des Pods (pod/idle-watch.mjs)
     autoDelete: cleanAutoDelete(body.idle),
   });
+  // Adresse gehört gerade einem anderen Pod → dieser Pod nimmt seine nächste (409, kein „ok“)
+  if (!pod) return Response.json({ ok: false, conflict: true, by: conflict }, { status: 409 });
   if (changed) clearNodeInfoCache();
   return Response.json({ ok: true, changed, id: pod.id });
 }
