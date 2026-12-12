@@ -222,6 +222,8 @@ const server = http.createServer(async (req, res) => {
   // MOCK_SAGE=1: wie „start_comfy.sh bild sage“ (Krea 2 warnt dann vor schwarzen Bildern)
   const argv = ["main.py", "--listen", "0.0.0.0", "--port", String(PORT), ...(process.env.MOCK_SAGE ? ["--use-sage-attention"] : [])];
   if (p === "/system_stats") return json(res, { system: { comfyui_version: "mock-0.3", python_version: "3.12", pytorch_version: "2.9", ram_total: 64e9, ram_free: 40e9, argv }, devices: [{ name: "cuda:0 NVIDIA GeForce RTX 5090 (Mock)", type: "cuda", vram_total: 32e9, vram_free: 20e9 }] });
+  // Embeddings haben keinen Node – ComfyUI listet den Ordner unter /embeddings (MOCK_NO_EMBEDDINGS=1: leer)
+  if (p === "/embeddings") return json(res, process.env.MOCK_NO_EMBEDDINGS ? [] : ["EasyNegative", "EasyNegativeV2", "badhandv4", "sd15/FastNegativeV2", "ng_deepnegative_v1_75t"]);
   if (p.startsWith("/object_info/")) {
     const cls = decodeURIComponent(p.slice("/object_info/".length));
     return json(res, NODES[cls] ? { [cls]: { input: { required: NODES[cls] } } } : {});

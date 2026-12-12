@@ -5,6 +5,7 @@ import { withRole } from "./podLink";
 import { getLoraOverrides } from "./loraKinds";
 import { getModelLinks } from "./modelRegistry";
 import { sortByDownload } from "../loraOrder";
+import { cleanEmbeddingList } from "../embeddings";
 
 export const H3_REQUIRED_NODES = [
   "MiniMaxH3Director",
@@ -19,6 +20,8 @@ export const H3_REQUIRED_NODES = [
 export interface Options {
   checkpoints: string[];
   loras: string[];
+  /** Embeddings (Textual Inversion) auf dem Bild-Pod – kommen als „embedding:name“ in den Prompt */
+  embeddings: string[];
   /** Bild / Video / beide pro LoRA, null = noch nicht zugeordnet */
   loraUse: Record<string, { use: LoraUse | null; auto: boolean }>;
   vaes: string[];
@@ -90,12 +93,16 @@ async function infos(names: string[]) {
  * Listen vom Bild-Pod und die Video-Listen vom Video-Pod; bei einem Pod ist es derselbe.
  */
 export async function getOptions(): Promise<Options> {
-  const [info, vid, argv] = await Promise.all([
+  const [info, vid, argv, embeddings] = await Promise.all([
     withRole("bild", () => infos(IMAGE_NODES)),
     withRole("video", () => infos(VIDEO_NODES)),
     withRole("bild", () => comfyJson<{ system?: { argv?: unknown } }>("/system_stats", { timeoutMs: 5000 }))
       .then((s) => s.system?.argv)
       .catch(() => null),
+    // ComfyUI listet den Ordner models/embeddings unter /embeddings (kein Node, daher nicht in /object_info)
+    withRole("bild", () => comfyJson<unknown>("/embeddings", { timeoutMs: 5000 }))
+      .then(cleanEmbeddingList)
+      .catch(() => [] as string[]),
   ]);
   const [overrides, links] = await Promise.all([getLoraOverrides(), getModelLinks().catch(() => ({}))]);
   // Zuletzt heruntergeladene LoRAs zuerst (Zeitpunkt aus der Link-Merkliste), der Rest alphabetisch
@@ -105,6 +112,7 @@ export async function getOptions(): Promise<Options> {
   return {
     checkpoints: comboValues(info.CheckpointLoaderSimple, "ckpt_name"),
     loras,
+    embeddings,
     loraUse: Object.fromEntries([...new Set([...loras, ...videoLoras])].map((l) => [l, classifyLora(l, overrides)])),
     vaes: comboValues(info.VAELoader, "vae_name"),
     upscalers: comboValues(info.UpscaleModelLoader, "model_name"),

@@ -100,6 +100,8 @@ Die App nutzt dafür `CIVITAI_TOKEN` und `HF_TOKEN` aus dem Pod-Template und spe
 
 **LoRAs für Bild und Video getrennt:** Bei „Bild“ stehen nur Bild-LoRAs zur Auswahl, bei „Video“ nur Video-LoRAs. Automatisch zugeordnet werden die LoRAs aus `pod/setup.sh`, Dateien in Unterordnern wie `loras/video/…` oder `loras/pony/…` und Namen mit „minimax“/„h3“. Beim Herunterladen einer LoRA fragt die App „für Bilder / für Videos“. Alles andere unter **Modelle laden → „LoRAs: Bild oder Video“** mit einem Tipp zuordnen (gespeichert in `DATA_DIR/lora-kinds.json`). Nicht zugeordnete erscheinen in beiden Listen.
 
+**Embeddings (WAI / Pony):** Unter „Modelle laden“ als Typ **Embedding** laden (landet in `models/embeddings`). Im Bild-Tab liegt unter Positiv und Negativ ein aufklappbares **„▸ Embeddings“**: Antippen trägt `embedding:name` in den Prompt ein, nochmal antippen nimmt es heraus. Im Batch-Text einfach `embedding:name` in die jeweilige Zeile schreiben. Ein Embedding wirkt nur mit dem passenden Grundmodell (SD1 nur mit SD1-Checkpoints, SDXL nur mit SDXL); bei Anima und Krea 2 gibt es keine. Für SD1-Checkpoints die Auflösung auf Custom 512×768 stellen.
+
 ### 6. Ganze Ordner als ZIP
 
 In der **Galerie** einen Ordner wählen (z. B. `wai`, `anima`, `video`) → **„📦 Ordner als ZIP“**. Die App packt alle Bilder/Videos des Ordners (inkl. Unterordner) direkt aus dem ComfyUI-Ausgabeordner (`OUTPUT_DIR`, Standard `/workspace/ComfyUI/output`). Damit sind auch große Batches komplett dabei. „Alle Ordner“ lädt alles.

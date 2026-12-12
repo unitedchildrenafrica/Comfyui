@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { LoraList } from "@/components/LoraList";
+import { EmbeddingPicker } from "@/components/EmbeddingPicker";
 import { PasteButton } from "@/components/PasteButton";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
@@ -144,6 +145,8 @@ export function ImageForm() {
   const jobCount = s.promptMode === "batch" ? (batch?.items.length ?? 0) : s.positive.trim() ? 1 : 0;
   const imageCount = jobCount * s.batchSize;
   const isAnima = generator === "anima";
+  // Embeddings gibt es nur für SD1/SDXL-Checkpoints (WAI, Pony), nicht für Anima und Krea 2
+  const hasEmbeddings = generator === "wai" || generator === "pony";
   /** UNet + Text-Encoder + VAE statt Checkpoint */
   const splitModel = isAnima || isKrea;
   const aspects: readonly { id: string; label: string; width: number; height: number }[] = isKrea ? KREA2_ASPECTS : ASPECTS;
@@ -277,10 +280,12 @@ export function ImageForm() {
                 onChange={(e) => set({ positive: e.target.value })}
                 placeholder={isKrea ? "A photo of an adult woman with silver hair sitting by a window, soft morning light, …" : "1girl, solo, …"}
               />
+              {hasEmbeddings && <EmbeddingPicker available={o?.embeddings ?? []} value={s.positive} onChange={(positive) => set({ positive })} />}
             </Field>
             {!isKrea && (
               <Field label="Negativ" right={<PasteButton onPaste={(t) => set({ negative: t })} />}>
                 <textarea className="input min-h-20" value={s.negative} onChange={(e) => set({ negative: e.target.value })} placeholder={defaultNegative} />
+                {hasEmbeddings && <EmbeddingPicker available={o?.embeddings ?? []} value={s.negative} fallback={defaultNegative} onChange={(negative) => set({ negative })} />}
               </Field>
             )}
           </>
@@ -305,7 +310,13 @@ export function ImageForm() {
             {!isKrea && (
               <Field label="Standard-Negativ (wenn ein Block keins hat)">
                 <textarea className="input min-h-16" value={s.negative} onChange={(e) => set({ negative: e.target.value })} placeholder={defaultNegative} />
+                {hasEmbeddings && <EmbeddingPicker available={o?.embeddings ?? []} value={s.negative} fallback={defaultNegative} onChange={(negative) => set({ negative })} />}
               </Field>
+            )}
+            {hasEmbeddings && (o?.embeddings?.length ?? 0) > 0 && (
+              <p className="text-xs text-muted">
+                Embeddings im Batch-Text: einfach <code>embedding:name</code> in die positive:- oder negative:-Zeile schreiben, z. B. <code>embedding:{o?.embeddings[0]}</code>.
+              </p>
             )}
             {batch && batch.ignoredNegatives > 0 && (
               <p className="text-xs text-amber-300">
