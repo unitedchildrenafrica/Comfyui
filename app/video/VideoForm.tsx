@@ -23,8 +23,11 @@ import { RefTabsBar, emptyTabs, useRefTabs } from "./RefTabs";
 import { SingularitySwitch } from "./SingularitySwitch";
 import { TabGroups } from "./TabGroups";
 import { samplerOptions } from "@/lib/samplers";
+import { switchH3Model, type H3SamplingMemory } from "@/lib/h3models";
 
 const STORAGE_KEY = "pf.video.v1";
+/** Sampling-Werte je Video-Modell (lib/h3models.ts) */
+const SAMPLING_KEY = "pf.video.sampling.v1";
 
 export function VideoForm() {
   const params = useSearchParams();
@@ -69,7 +72,6 @@ export function VideoForm() {
           setJobRefs(js.refs ?? []);
         })
         .catch(() => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -81,9 +83,20 @@ export function VideoForm() {
     if (!loaded || !options) return;
     const swap = h3DitFallback(s.ditModel, options.h3.unets);
     if (!swap) return;
-    setModelNote(`„${s.ditModel}“ liegt nicht auf dem Pod – auf „${swap}“ umgestellt.`);
-    setS((x) => ({ ...x, ditModel: swap }));
+    const sw = switchH3Model(s, swap, loadLocal<H3SamplingMemory>(SAMPLING_KEY, {}), options.h3);
+    saveLocal(SAMPLING_KEY, sw.memory);
+    setModelNote(`„${s.ditModel}“ liegt nicht auf dem Pod – auf „${swap}“ umgestellt${sw.applied ? ` (${sw.applied.sampler} / ${sw.applied.scheduler}, ${sw.applied.steps} Steps)` : ""}.`);
+    setS((x) => ({ ...x, ...sw.patch }));
+    // nur beim Modell- oder Pod-Wechsel prüfen, nicht bei jeder Sampling-Änderung
   }, [loaded, options, s.ditModel]);
+
+  /** Modell wechseln: Sampling-Werte des alten merken, die des neuen einsetzen */
+  function pickDit(file: string) {
+    const sw = switchH3Model(s, file, loadLocal<H3SamplingMemory>(SAMPLING_KEY, {}), options?.h3);
+    saveLocal(SAMPLING_KEY, sw.memory);
+    setModelNote(sw.applied ? `Sampling für dieses Modell: ${sw.applied.sampler} / ${sw.applied.scheduler}, ${sw.applied.steps} Steps.` : null);
+    set(sw.patch);
+  }
 
   // Refs aus einem gespeicherten Job in einen passenden Tab legen, sobald die Tabs geladen sind
   useEffect(() => {
@@ -97,7 +110,6 @@ export function VideoForm() {
         ? `${jobRefs.length === 1 ? "Die Referenz" : `Die ${jobRefs.length} Referenzen`} des Videos ${jobRefs.length === 1 ? "liegt" : "liegen"} in „Tab Extra“ – deine Tabs 1–${tabs.length} sind unverändert.`
         : "Das Video hatte keine Referenzen – „Tab Extra“ ist leer.",
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobRefs, tabs]);
 
   const isRef = s.mode === "REF2VA";
@@ -601,15 +613,12 @@ export function VideoForm() {
         <Field label="DiT-Modell">
           <Select
             value={s.ditModel}
-            onChange={(v) => {
-              set({ ditModel: v });
-              setModelNote(null);
-            }}
+            onChange={pickDit}
             options={o?.h3.unets ?? o?.unets ?? []}
           />
         </Field>
         {modelNote && <p className="text-xs text-soft">{modelNote}</p>}
-        <SingularitySwitch value={s.ditModel} available={o?.h3.unets ?? o?.unets ?? []} onChange={(v) => set({ ditModel: v })} onReload={reload} />
+        <SingularitySwitch value={s.ditModel} available={o?.h3.unets ?? o?.unets ?? []} onChange={pickDit} onReload={reload} />
         <Field label="Text-Encoder">
           <Select value={s.textEncoder} onChange={(v) => set({ textEncoder: v })} options={o?.h3.clips ?? o?.clips ?? []} />
         </Field>

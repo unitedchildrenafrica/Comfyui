@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildWorkflow as buildH3 } from "@/lib/builders/h3";
-import { H3_DIT_DEFAULT, H3_DIT_VERSIONS, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
+import { H3_DIT_DEFAULT, H3_DIT_EROS, H3_DIT_VERSIONS, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
+import { h3SamplingFor, switchH3Model } from "@/lib/h3models";
 import { parseVideoBatch, settingsForItem, splitClipHead } from "@/lib/h3batch";
 import {
   applyLibrary,
@@ -276,16 +277,39 @@ describe("Video-Modelle", () => {
     expect(h3DitFallback(v2, [])).toBeNull(); // Pod nicht erreichbar → nichts ändern
     expect(h3DitFallback(v2, ["anima-base-v1.0.safetensors"])).toBeNull();
     expect(isSingularityV2(v2)).toBe(true);
-    // Schnellwahl: beide Fassungen, Links wie in pod/setup.sh
-    expect(H3_DIT_VERSIONS.map((v) => v.file)).toEqual([H3_DIT_DEFAULT, v2]);
+    // Schnellwahl: Links wie in pod/setup.sh
+    expect(H3_DIT_VERSIONS.map((v) => v.file)).toEqual([H3_DIT_DEFAULT, H3_DIT_EROS, v2]);
     const sh = readFileSync(path.join(__dirname, "..", "pod", "setup.sh"), "utf8");
     const repo = sh.match(/SING_REPO="\$HF(\/[^"]+)"/)![1];
-    for (const v of H3_DIT_VERSIONS) {
-      expect(v.url).toBe(`https://huggingface.co${repo}/${v.file}`);
-      expect(sh).toContain(v.file);
-    }
-    expect(sh).toMatch(/SING="\$\{SINGULARITY_VERSION:-beide\}"/);
-    expect(isSingularityV2(H3_DIT_DEFAULT)).toBe(false);
+    for (const v of H3_DIT_VERSIONS) expect(sh).toContain(v.file);
+    expect(H3_DIT_VERSIONS[0].url).toBe(`https://huggingface.co${repo}/${H3_DIT_DEFAULT}`);
+    expect(H3_DIT_VERSIONS[2].url).toBe(`https://huggingface.co${repo}/${v2}`);
+    expect(sh).toContain('extra "$HF/TenStrip/10Eros-Max/resolve/main/$EROS"');
+    expect(H3_DIT_VERSIONS[1].url).toBe(`https://huggingface.co/TenStrip/10Eros-Max/resolve/main/${H3_DIT_EROS}`);
+    expect(sh).toMatch(/SING="\$\{SINGULARITY_VERSION:-1\.3\}"/);
+  });
+
+  it("Modellwechsel: jedes Video-Modell behält seine Sampling-Werte", () => {
+    const start = { ditModel: H3_DIT_DEFAULT, steps: 12, scheduler: "normal", sampler: "euler" };
+    // erster Wechsel auf 10Eros: empfohlene Werte, die von v1.3 werden gemerkt
+    const a = switchH3Model(start, H3_DIT_EROS, {});
+    expect(a.patch).toEqual({ ditModel: H3_DIT_EROS, steps: 8, scheduler: "simple", sampler: "lcm" });
+    expect(a.memory[H3_DIT_DEFAULT]).toEqual({ steps: 12, scheduler: "normal", sampler: "euler" });
+    // dort auf res_multistep gestellt, zurück zu v1.3: eigene 12 Steps kommen wieder
+    const onEros = { ditModel: H3_DIT_EROS, steps: 6, scheduler: "simple", sampler: "res_multistep" };
+    const b = switchH3Model(onEros, H3_DIT_DEFAULT, a.memory);
+    expect(b.patch).toEqual({ ditModel: H3_DIT_DEFAULT, steps: 12, scheduler: "normal", sampler: "euler" });
+    // und wieder hin: die eigenen 10Eros-Werte statt der empfohlenen
+    const c = switchH3Model({ ...start, ...b.patch } as typeof start, H3_DIT_EROS, b.memory);
+    expect(c.patch).toMatchObject({ steps: 6, sampler: "res_multistep" });
+    // Pod kennt lcm nicht → Sampler bleibt, der Rest wechselt
+    const d = switchH3Model(start, H3_DIT_EROS, {}, { samplers: ["euler"], schedulers: ["normal", "simple"] });
+    expect(d.patch).toEqual({ ditModel: H3_DIT_EROS, steps: 8, scheduler: "simple", sampler: "euler" });
+    // unbekanntes Modell: nur das Modell wechselt; gleiches Modell: nichts
+    expect(switchH3Model(start, "anderes.safetensors", {}).patch).toEqual({ ditModel: "anderes.safetensors" });
+    expect(switchH3Model(start, H3_DIT_DEFAULT, {}).patch).toEqual({});
+    // kaputter Speicher wird ignoriert
+    expect(h3SamplingFor(H3_DIT_EROS, { [H3_DIT_EROS]: { steps: NaN } as never })).toEqual({ steps: 8, scheduler: "simple", sampler: "lcm" });
   });
 
   it("Referenzgröße und Video-VAE landen im Workflow, ohne Angabe bleibt der Export", () => {

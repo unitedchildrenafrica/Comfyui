@@ -98,14 +98,21 @@ export function defaultImageSettings(generator: ImageGenerator): ImageSettings {
   return base;
 }
 
-/** Singularity v1.3. pod/setup.sh lädt v1.3 und V2; V2 steht im Verdacht für Kachel-Hintergründe. */
+/** Singularity v1.3 – im Vergleich deutlich besser als V2 (Kachel-Hintergründe) */
 export const H3_DIT_DEFAULT = "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors";
 export const H3_DIT_V2 = "Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors";
-/** Die beiden Singularity-Fassungen: Schnellwahl im Video-Formular, fehlende per Knopf nachladen */
+export const H3_DIT_EROS = "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors";
+const SING_REPO = "https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity/resolve/main";
+/**
+ * Video-Modelle der Schnellwahl im Formular: fehlende lädt ein Knopf nach, beim Umschalten kommen die
+ * passenden Sampling-Werte mit (lib/h3models.ts). 10Eros-Max: Turbo eingebaut, laut Modellkarte
+ * LCM / simple mit 8 Schritten.
+ */
 export const H3_DIT_VERSIONS = [
-  { label: "v1.3", file: H3_DIT_DEFAULT },
-  { label: "V2", file: H3_DIT_V2 },
-].map((v) => ({ ...v, url: `https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity/resolve/main/${v.file}`, sizeBytes: 20_967_647_456 }));
+  { label: "v1.3", name: "Singularity v1.3", file: H3_DIT_DEFAULT, url: `${SING_REPO}/${H3_DIT_DEFAULT}`, sizeBytes: 20_967_647_456, sampling: { steps: 10, scheduler: "normal", sampler: "euler" } },
+  { label: "10Eros", name: "10Eros-Max", file: H3_DIT_EROS, url: `https://huggingface.co/TenStrip/10Eros-Max/resolve/main/${H3_DIT_EROS}`, sizeBytes: 20_197_375_632, sampling: { steps: 8, scheduler: "simple", sampler: "lcm" } },
+  { label: "V2", name: "Singularity V2", file: H3_DIT_V2, url: `${SING_REPO}/${H3_DIT_V2}`, sizeBytes: 20_967_647_456, sampling: { steps: 10, scheduler: "normal", sampler: "euler" } },
+];
 export const isSingularityV2 = (name: string) => /singularity.*v2/i.test(name);
 /** Video-VAE aus dem Workflow-Export; die int8-Variante decodiert etwa doppelt so schnell */
 export const H3_VAE_DEFAULT = "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors";

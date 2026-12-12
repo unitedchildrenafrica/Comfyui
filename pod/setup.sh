@@ -15,7 +15,8 @@
 #   GH_TOKEN, APP_PASSWORD, CF_TUNNEL_TOKEN   fürs Frontend (siehe start-frontend.sh)
 #   VPS_URL, POD_SECRET   Server-Modus: Pod meldet sich beim eigenen Server an (statt eigener App/Tunnel)
 #   DISCORD_WEBHOOK_URL   optional
-#   SINGULARITY_VERSION   optional: 1.3 oder 2 = nur diese Fassung des Video-Modells (Standard: beide)
+#   SINGULARITY_VERSION   optional: 2 = Singularity V2 statt v1.3, beide = beide laden (Standard: 1.3)
+#   EROSMAX               optional: 0 = 10Eros-Max (zweites Video-Modell, 20 GB) nicht laden
 #   WITH_QWEN=1     optional (video): llama-cpp-python für den Qwen-Prompt-Schreiber bauen
 #   SKIP_FRONTEND=1 optional: kein Frontend/Tunnel starten
 
@@ -355,11 +356,10 @@ fi
 if want video; then
   step "7a. Video: MiniMax H3 Singularity"
   HF=https://huggingface.co
-  # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: beide Fassungen (je 21 GB)
-  # zum Vergleichen; die App nimmt v1.3 (V2 steht im Verdacht für Kachel-Hintergründe, unbestätigt).
-  # Bei „beide“ kommt V2 ganz zum Schluss und nur bei genug Platz (siehe 7b2).
-  # SINGULARITY_VERSION=1.3 oder =2 lädt nur diese eine.
-  SING="${SINGULARITY_VERSION:-beide}"
+  # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: v1.3 – V2 war im Vergleich
+  # deutlich schlechter (Kachel-Hintergründe). SINGULARITY_VERSION=2 lädt nur V2, =beide zusätzlich V2
+  # (zuletzt und nur bei genug Platz, siehe 7b2). Fehlende Modelle lädt auch die App per Knopf nach.
+  SING="${SINGULARITY_VERSION:-1.3}"
   SING_REPO="$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main"
   SING_V2=Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors
   if [ "$SING" != "2" ]; then
@@ -415,17 +415,22 @@ CumOnFace.safetensors 3202064 3083352
 FingeringSelf.safetensors 3342542 3229287
 LORAS
 
-  if [ "$SING" != "1.3" ] && [ "$SING" != "2" ]; then
-    step "7b2. Video: Singularity V2 (zweite Fassung zum Vergleichen)"
-    # Zuletzt und nur bei genug Platz: V2 darf nie ein Pflicht-Modell von der Platte verdrängen
-    FREE_NOW=$(df -BG --output=avail "$M" | tail -1 | tr -dc 0-9)
-    if [ -e "$M/diffusion_models/$SING_V2" ] || [ "${FREE_NOW:-0}" -ge 26 ]; then
-      dl "$SING_REPO/$SING_V2" "$M/diffusion_models" "$SING_V2" "${HFH[@]}"
+  step "7b2. Video: weitere Modelle der Schnellwahl"
+  # Zuletzt und nur bei genug Platz: Diese Modelle dürfen nie ein Pflicht-Modell von der Platte verdrängen.
+  # extra <url> <datei> <anzeige>
+  extra() {
+    local free; free=$(df -BG --output=avail "$M" | tail -1 | tr -dc 0-9)
+    if [ -e "$M/diffusion_models/$2" ] || [ "${free:-0}" -ge 26 ]; then
+      dl "$1" "$M/diffusion_models" "$2" "${HFH[@]}"
     else
-      echo ">> Singularity V2 ausgelassen: nur ${FREE_NOW:-?} GB frei (braucht 21 GB). v1.3 ist da;"
-      echo "   V2 lässt sich später in der App unter Video → Modelle nachladen."
+      echo ">> $3 ausgelassen: nur ${free:-?} GB frei (braucht ca. 21 GB)."
+      echo "   Lässt sich später in der App unter Video → Modelle nachladen."
     fi
-  fi
+  }
+  # 10Eros-Max v1.0 (TenStrip): Ref2VA mit eingebautem 8-Step-Turbo – in der App lcm / simple, 8 Steps
+  EROS=10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors
+  [ "${EROSMAX:-1}" != 0 ] && extra "$HF/TenStrip/10Eros-Max/resolve/main/$EROS" "$EROS" "10Eros-Max"
+  [ "$SING" = "beide" ] && extra "$SING_REPO/$SING_V2" "$SING_V2" "Singularity V2"
 fi
 
 step "7c. SageAttention (optional schnellere Attention)"
