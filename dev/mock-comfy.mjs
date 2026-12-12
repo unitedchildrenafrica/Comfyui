@@ -8,6 +8,7 @@ import { WebSocketServer } from "ws";
 const PORT = Number(process.env.MOCK_PORT || 8188);
 const inputs = new Set();
 let uploads = 0;
+let lastPrompt = null;
 const combo = (values) => [values];
 const NODES = {
   CheckpointLoaderSimple: { ckpt_name: combo(["wai_illustrious_v10.safetensors", "wai_illustrious_v17.safetensors", "ponyDiffusionV6XL.safetensors"]) },
@@ -230,6 +231,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (p === "/prompt" && req.method === "POST") {
     const { prompt, client_id } = JSON.parse((await body(req)).toString());
+    lastPrompt = prompt;
     const node_errors = {};
     for (const [id, n] of Object.entries(prompt)) {
       if (!KNOWN.has(n.class_type)) node_errors[id] = { class_type: n.class_type, errors: [{ message: "Unbekannte Node-Klasse" }] };
@@ -288,6 +290,8 @@ const server = http.createServer(async (req, res) => {
     return json(res, { name, subfolder: "", type: "input" });
   }
   if (p === "/_mock/uploads") return json(res, { uploads, inputs: [...inputs] });
+  // zuletzt eingereichter Workflow (für Tests: was kam wirklich bei „ComfyUI“ an?)
+  if (p === "/_mock/last-prompt") return json(res, lastPrompt ?? {});
   json(res, { error: "not found" }, 404);
 });
 

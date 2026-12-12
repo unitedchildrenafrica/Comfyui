@@ -14,7 +14,7 @@ import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
 import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, H3_VAE_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
 import { H3_BLOCK_LABELS, checkH3Prompt, emptyBlocks, nextClipName, parseH3Prompt, safeClipName, splitClipName } from "@/lib/h3prompt";
 import { CLIP_MAX_SECONDS, CLIP_MIN_SECONDS, parseVideoBatch, splitClipHead } from "@/lib/h3batch";
-import { EXTRA_TAB, refLimitError, refTabName, refTabShort, refTag, refWarnings, tagWarnings } from "@/lib/h3refs";
+import { AUDIO_CUT_DEFAULT, EXTRA_TAB, audioCutSeconds, cutAudio, refLimitError, refTabName, refTabShort, refTag, refWarnings, tagWarnings } from "@/lib/h3refs";
 import { applyLibrary, resolveLibrary, unknownNamesMessage } from "@/lib/refLibrary";
 import { H3_BLOCK_KEYS, type H3Ref, type H3Settings, type JobRecord } from "@/lib/types";
 import { RefEditor, imageLimit } from "./RefEditor";
@@ -519,6 +519,7 @@ export function VideoForm() {
         {s.refSource === "library" ? (
           <RefLibraryPanel
             lib={lib}
+            audioCut={audioCutSeconds(s)}
             mode={s.mode}
             isBatch={isBatch}
             tabs={tabs}
@@ -574,8 +575,16 @@ export function VideoForm() {
         {refTabs.error && <ErrorBox>{refTabs.error}</ErrorBox>}
         {refNote && <p className="text-xs text-muted">{refNote}</p>}
         {/* key: beim Tab-Wechsel Upload-Zustand des Editors zurücksetzen */}
-        <RefEditor key={activeTab} mode={s.mode} refs={tabRefs} onChange={(r) => (tabs ? refTabs.update(activeTab, r) : set({ refs: r }))} />
+        <RefEditor key={activeTab} mode={s.mode} refs={tabRefs} audioCut={audioCutSeconds(s)} onChange={(r) => (tabs ? refTabs.update(activeTab, r) : set({ refs: r }))} />
           </>
+        )}
+        {s.mode === "REF2VA" && (
+          <Toggle
+            checked={audioCutSeconds(s) > 0}
+            onChange={(v) => set({ audioCut: v ? AUDIO_CUT_DEFAULT : 0 })}
+            label={`Audio automatisch auf ${AUDIO_CUT_DEFAULT.toLocaleString("de")} s kürzen`}
+            hint={`An: Jede Audio-Referenz (auch Videos im Modus „nur Ton“) läuft ab ihrem Start höchstens ${AUDIO_CUT_DEFAULT.toLocaleString("de")} s – gilt für Ref-Tabs, Bibliothek und Batch. So passen immer 3 Stimmen in die 15 s. Aus: Es gilt, was bei „Ende“ steht.`}
+          />
         )}
         {(o?.h3.refImageSizes ?? []).includes("max") && (
           <Toggle
@@ -667,8 +676,8 @@ export function VideoForm() {
         </Section>
       )}
 
-      {s.mode === "REF2VA" && !isBatch && !refLimit && refWarnings(refs).length > 0 && (
-        <WarnBox>Referenzen in {useLib ? "der Auswahl" : refTabShort(activeTab)} prüfen (sonst bricht der Job ab): {refWarnings(refs).join(" ")}</WarnBox>
+      {s.mode === "REF2VA" && !isBatch && !refLimit && refWarnings(cutAudio(refs, audioCutSeconds(s))).length > 0 && (
+        <WarnBox>Referenzen in {useLib ? "der Auswahl" : refTabShort(activeTab)} prüfen (sonst bricht der Job ab): {refWarnings(cutAudio(refs, audioCutSeconds(s))).join(" ")}</WarnBox>
       )}
       {refLimit && (
         <ErrorBox>

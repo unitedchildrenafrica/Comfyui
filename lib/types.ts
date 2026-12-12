@@ -144,6 +144,8 @@ export interface H3Settings {
   /** Nur beim Abschicken: „Tab Extra“ (refTab 0), wird nicht gespeichert */
   refExtra?: H3Ref[] | null;
   /** Woher die Referenzen ohne Kopfzeile kommen: Ref-Tabs (Standard) oder Ref-Bibliothek */
+  /** Ton-Referenzen automatisch auf so viele Sekunden kürzen (Standard 4,5), 0 = aus */
+  audioCut?: number;
   refSource?: "tabs" | "library";
   /** Nur beim Abschicken: die ganze Ref-Bibliothek (wird nicht im Job gespeichert) */
   refLibrary?: LibRef[];

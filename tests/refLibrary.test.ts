@@ -20,7 +20,8 @@ import {
   uniqueLibName,
 } from "@/lib/refLibrary";
 import { planRefZip } from "@/lib/refZip";
-import type { LibRef } from "@/lib/types";
+import { AUDIO_CUT_DEFAULT, audioCutSeconds, cutAudio, refWarnings } from "@/lib/h3refs";
+import type { H3Ref, LibRef } from "@/lib/types";
 
 const img = (id: string, name: string, folder = "Charaktere"): LibRef => ({ id, name, folder, kind: "image", filename: `${id}.png` });
 const LIB: LibRef[] = [
@@ -282,5 +283,39 @@ describe("Video-Modelle", () => {
     const wf = buildH3({ settings: { ...defaultH3Settings(), refImageSize: "max", videoVae: "MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors" }, seed: 1 });
     expect(wf["2730"].inputs.ref_image_size).toBe("max");
     expect(wf["1512:2584"].inputs.vae_name).toBe("MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors");
+  });
+});
+
+describe("Audio automatisch kürzen", () => {
+  const img = { kind: "image" as const, filename: "a.png" };
+  it("kürzt Audio und Nur-Ton-Videos auf 4,5 s ab Start, ein früheres Ende bleibt", () => {
+    const refs: H3Ref[] = [
+      img,
+      { kind: "audio", filename: "lang.wav", duration: 12 },
+      { kind: "audio", filename: "start.wav", duration: 12, trimStart: 2, trimEnd: 10 },
+      { kind: "audio", filename: "kurz.wav", duration: 3 },
+      { kind: "audio", filename: "eigen.wav", duration: 12, trimEnd: 4 },
+      { kind: "audio", filename: "unbekannt.wav" },
+      { kind: "video", filename: "ton.mp4", mediaMode: "audio", duration: 9 },
+      { kind: "video", filename: "bildton.mp4", mediaMode: "video_audio", duration: 9 },
+    ];
+    const out = cutAudio(refs, AUDIO_CUT_DEFAULT);
+    expect(out.map((r) => r.trimEnd)).toEqual([undefined, 4.5, 6.5, undefined, 4, 4.5, 4.5, undefined]);
+    expect(out[0]).toBe(refs[0]);
+    expect(cutAudio(refs, 0)).toBe(refs);
+    expect(audioCutSeconds({})).toBe(4.5);
+    expect(audioCutSeconds({ audioCut: 0 })).toBe(0);
+  });
+
+  it("drei lange Stimmen geben keine 15-s-Warnung mehr, der Job bekommt trim_end", () => {
+    const refs: H3Ref[] = [img, ...["a", "b", "c"].map((n) => ({ kind: "audio" as const, filename: `${n}.wav`, duration: 12 }))];
+    expect(refWarnings(refs).join(" ")).toMatch(/Aller Ton zusammen/);
+    expect(refWarnings(cutAudio(refs, AUDIO_CUT_DEFAULT))).toEqual([]);
+    const s = { ...defaultH3Settings(), refs };
+    const items = (wf: ReturnType<typeof buildH3>) => JSON.parse(wf["2730"].inputs.timeline_data as string).items as { type: string; trim_end?: number }[];
+    expect(items(buildH3({ settings: s, seed: 1 })).filter((i) => i.type === "audio").map((i) => i.trim_end)).toEqual([4.5, 4.5, 4.5]);
+    // alter Job ohne das Feld: Standard gilt; ausdrücklich aus: ungekürzt
+    expect(items(buildH3({ settings: { ...s, audioCut: undefined }, seed: 1 }))[1].trim_end).toBe(4.5);
+    expect(items(buildH3({ settings: { ...s, audioCut: 0 }, seed: 1 }))[1].trim_end).toBeUndefined();
   });
 });

@@ -1,5 +1,6 @@
 import template from "@/workflows/MiniMaxH3WF.json";
 import { buildH3Prompt, safeClipName } from "../h3prompt";
+import { audioCutSeconds, cutAudio } from "../h3refs";
 import type { H3Settings } from "../types";
 import { type ApiWorkflow, assertValid, clone, node, removeNodes } from "./common";
 
@@ -26,7 +27,8 @@ export function h3PromptText(s: H3Settings): string {
  */
 export function timelineItems(s: H3Settings) {
   const counters = { image: 0, audio: 0, video: 0 };
-  return s.refs
+  // Ton-Referenzen automatisch kürzen (Standard 4,5 s)
+  return cutAudio(s.refs, audioCutSeconds(s))
     .filter((r) => r.filename)
     // Videos und Audio nutzt nur REF2VA; die anderen Modi nehmen ausschließlich Bilder
     .filter((r) => s.mode === "REF2VA" || r.kind === "image")

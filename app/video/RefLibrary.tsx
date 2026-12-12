@@ -185,6 +185,7 @@ export function RefLibraryPanel({
   isBatch,
   tabs,
   fromPrompt,
+  audioCut,
 }: {
   lib: RefLibrary;
   mode: string;
@@ -193,6 +194,8 @@ export function RefLibraryPanel({
   tabs: H3Ref[][] | null;
   /** Einzel-Prompt: Namen, die über den Prompt-Text dazukamen, mit ihrem Tag */
   fromPrompt: { name: string; tag: string }[];
+  /** Ton-Referenzen werden automatisch auf so viele Sekunden gekürzt (0 = aus) */
+  audioCut: number;
 }) {
   const items = useMemo(() => lib.items ?? [], [lib.items]);
   const [path, setPath] = useState("");
@@ -458,7 +461,7 @@ export function RefLibraryPanel({
           )}
         </div>
         {picked.length > 0 ? (
-          <RefEditor key="bibliothek" mode={mode} refs={pickedRefs} onChange={lib.applySelection} nameOf={(r) => (r as LibRef).name} noUpload />
+          <RefEditor key="bibliothek" mode={mode} refs={pickedRefs} onChange={lib.applySelection} nameOf={(r) => (r as LibRef).name} noUpload audioCut={audioCut} />
         ) : (
           <p className="text-sm text-muted">Noch nichts gewählt – unten in der Bibliothek antippen.</p>
         )}

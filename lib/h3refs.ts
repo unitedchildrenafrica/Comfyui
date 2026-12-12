@@ -39,6 +39,28 @@ export function usedSeconds(r: Pick<H3Ref, "duration" | "trimStart" | "trimEnd">
   return Math.max(0, Math.min(end, r.duration ?? end) - start);
 }
 
+/** Standard: jede Ton-Referenz wird auf diese Länge gekürzt (3 × 4,5 s bleiben unter den 15 s) */
+export const AUDIO_CUT_DEFAULT = 4.5;
+/** Sekunden für den automatischen Schnitt; 0 = aus. Ohne Angabe (alte Jobs, altes Formular) gilt der Standard. */
+export const audioCutSeconds = (s: { audioCut?: number }) => (typeof s.audioCut === "number" && s.audioCut >= 0 ? s.audioCut : AUDIO_CUT_DEFAULT);
+
+/**
+ * Ton-Referenzen automatisch kürzen: Audio-Dateien und Videos im Modus „nur Ton“ laufen ab ihrem
+ * Start höchstens `seconds` lang. Ein eigenes, früheres Ende bleibt. Ist die Länge unbekannt, wird
+ * trotzdem gekürzt – der Director nimmt bei einem Ende hinter der Datei einfach, was da ist.
+ */
+export function cutAudio<T extends H3Ref>(refs: T[], seconds: number): T[] {
+  if (!(seconds > 0)) return refs;
+  return refs.map((r) => {
+    if (!(r.kind === "audio" || (r.kind === "video" && videoMode(r) === "audio"))) return r;
+    const start = r.trimStart ?? 0;
+    const limit = Math.round((start + seconds) * 100) / 100;
+    if (r.trimEnd !== undefined && r.trimEnd <= limit) return r;
+    if (r.trimEnd === undefined && r.duration !== undefined && r.duration <= limit) return r;
+    return { ...r, trimEnd: limit };
+  });
+}
+
 /** Prompt-Tag(s) einer Referenz, z. B. „<Picture 2>“, „<Video 1>“, „<Audio 1>“ */
 export function refTag(refs: H3Ref[], r: H3Ref): string {
   if (r.kind === "image") return `<Picture ${refs.filter((x) => x.kind === "image").indexOf(r) + 1}>`;

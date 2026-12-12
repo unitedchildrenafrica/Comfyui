@@ -318,6 +318,7 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - Der Director liest den Prompt aus `builder_state`. Ist der leer, nimmt er `timeline_data.resolved_prompt` (im Export das leere Gerüst), das `prompt`-Widget allein würde **ignoriert**. Die App setzt deshalb `builder_state` mit `prompt_mode: "simple"` und dem fertigen Text, dazu `resolved_prompt` und `prompt`.
 - Referenzen stehen in `timeline_data.items` als `{type: "image"|"audio", value: "<Datei im input-Ordner>", slot, order, enabled}`. Upload per `/upload/image` (auch für Audio). Nummeriert wird nach Typ, dann nach Reihenfolge, daraus ergeben sich `<Picture 1>`, `<Audio 1>` … für den Prompt. FL2VA: slot 0 = erstes, slot 1 = letztes Bild.
 - Grenzen laut Node: 9 Bilder, 3 Audios, Audio braucht ein Bild, Audio gesamt höchstens 15 s.
+- **Audio automatisch kürzen:** Jede Audio-Referenz (auch Videos im Modus „nur Ton“) wird beim Start des Jobs auf **4,5 s** gekürzt (`trim_end` = Start + 4,5 s) – in Ref-Tabs, Bibliothek und Batch. So passen immer drei Stimmen in die 15 s. Ein eigenes, früheres „Ende“ bleibt; abschalten unter **Referenzen → Audio automatisch auf 4,5 s kürzen**. Ein Ende hinter der Datei ist unkritisch (der Director nimmt, was da ist); Dateien unter 2 s lehnt er weiterhin ab.
 
 ## Offen / noch gegen einen echten Pod zu prüfen
 

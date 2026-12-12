@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { viewUrl } from "@/lib/client";
 import { H3_MAX_AUDIO, H3_MAX_IMAGES, H3_MAX_VIDEOS } from "@/lib/builders/h3";
-import { type VideoMode, refHasSound, refTag, refWarnings, usedSeconds, videoMode } from "@/lib/h3refs";
+import { type VideoMode, cutAudio, refHasSound, refTag, refWarnings, usedSeconds, videoMode } from "@/lib/h3refs";
 import type { H3Ref } from "@/lib/types";
 import { ErrorBox, NumberInput, WarnBox } from "@/components/ui";
 
@@ -55,6 +55,7 @@ export function RefEditor({
   onChange,
   nameOf,
   noUpload,
+  audioCut = 0,
 }: {
   mode: string;
   refs: H3Ref[];
@@ -63,6 +64,8 @@ export function RefEditor({
   nameOf?: (r: H3Ref) => string | undefined;
   /** Ref-Bibliothek: nur ordnen/entfernen/kürzen – hochgeladen wird in der Bibliothek */
   noUpload?: boolean;
+  /** Ton-Referenzen werden beim Start automatisch auf so viele Sekunden gekürzt (0 = aus) */
+  audioCut?: number;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,6 +105,15 @@ export function RefEditor({
     onChange(refs.map((x) => (x === r ? other : x === other ? r : x)));
   };
   const patch = (r: H3Ref, p: Partial<H3Ref>) => onChange(refs.map((x) => (x === r ? { ...x, ...p } : x)));
+  // So gehen die Referenzen in den Job: Ton automatisch gekürzt
+  const sent = cutAudio(refs, audioCut);
+  const sentOf = (r: H3Ref) => sent[refs.indexOf(r)] ?? r;
+  /** „Länge 12.3 s · genutzt 4.5 s (automatisch gekürzt)“ */
+  const lengthText = (r: H3Ref) => {
+    const cut = sentOf(r) !== r;
+    if (r.duration === undefined) return cut ? `Länge wird ermittelt … · wird automatisch auf ${audioCut.toLocaleString("de")} s gekürzt` : null;
+    return `Länge ${r.duration.toFixed(1)} s · genutzt ${usedSeconds(sentOf(r))?.toFixed(1)} s${cut ? " (automatisch gekürzt)" : ""}`;
+  };
 
   return (
     <div className="space-y-4">
@@ -186,7 +198,7 @@ export function RefEditor({
                 })}
               </div>
               <p className="text-xs text-muted">
-                {r.duration !== undefined ? `Länge ${r.duration.toFixed(1)} s · genutzt ${usedSeconds(r)?.toFixed(1)} s` : "Länge wird ermittelt …"}
+                {lengthText(r) ?? "Länge wird ermittelt …"}
               </p>
               <div className="grid grid-cols-2 gap-2 text-xs text-muted">
                 <label className="space-y-1">
@@ -233,9 +245,7 @@ export function RefEditor({
                 }}
               />
               <p className="text-xs text-muted">
-                {r.duration !== undefined
-                  ? `Länge ${r.duration.toFixed(1)} s · genutzt ${usedSeconds(r)?.toFixed(1)} s`
-                  : "Länge wird ermittelt … (bei Videos evtl. unbekannt)"}
+                {lengthText(r) ?? "Länge wird ermittelt … (bei Videos evtl. unbekannt)"}
               </p>
               <div className="grid grid-cols-2 gap-2 text-xs text-muted">
                 <label className="space-y-1">
@@ -256,13 +266,13 @@ export function RefEditor({
           )}
           {!noUpload && <input ref={audioInput} type="file" accept={AUDIO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files, "audio").then(() => (e.target.value = ""))} />}
           <p className={noUpload ? "hidden" : "text-xs text-muted"}>
-            MP3, WAV, M4A, FLAC, OGG – oder ein Video (dann zählt nur der Ton). Jede Datei 2–15 s, aller Ton zusammen max. 15 s, mindestens ein Bild oder Video (Bild) nötig.
+            MP3, WAV, M4A, FLAC, OGG – oder ein Video (dann zählt nur der Ton).{audioCut > 0 ? ` Jede Ton-Referenz wird automatisch auf ${audioCut.toLocaleString("de")} s gekürzt (ab „Start“).` : ""} Jede Datei 2–15 s, aller Ton zusammen max. 15 s, mindestens ein Bild oder Video (Bild) nötig.
             Speaker-Zuordnung: &lt;Audio 1&gt; im Prompt der Stimme von (S1) zuordnen.
           </p>
-          {refWarnings(refs).length > 0 && (
+          {refWarnings(sent).length > 0 && (
             <WarnBox>
               <ul className="space-y-1">
-                {refWarnings(refs).map((w) => (
+                {refWarnings(sent).map((w) => (
                   <li key={w}>⚠ {w}</li>
                 ))}
               </ul>

@@ -1,3 +1,4 @@
+import { AUDIO_CUT_DEFAULT } from "./h3refs";
 import { emptyBlocks } from "./h3prompt";
 import type { H3Settings, ImageGenerator, ImageSettings } from "./types";
 
@@ -124,6 +125,7 @@ export function defaultH3Settings(): H3Settings {
     sampler: "euler",
     seed: null,
     ditModel: H3_DIT_DEFAULT,
+    audioCut: AUDIO_CUT_DEFAULT,
     textEncoder: "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors",
     loras: [],
     interpolation: true,
