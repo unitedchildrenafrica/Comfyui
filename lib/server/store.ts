@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { config } from "./config";
-import { builtinPresets, DEFAULT_NEGATIVE } from "../defaults";
+import { ANIMA_TURBO, ANIMA_TURBO_OLD, builtinPresets, DEFAULT_NEGATIVE } from "../defaults";
 import type { BatchRecord, ImageSettings, JobRecord } from "../types";
 import { type AnimateTemplate, builtinAnimateTemplates } from "../animate";
 
@@ -72,10 +72,22 @@ export async function getPresets(): Promise<Presets> {
     await writeJson(seenFile, Object.keys(initial)).catch(() => {});
     return initial;
   }
+  // Anima Turbo v1.0 lädt das Pod-Setup nicht mehr → Presets mit der alten Datei auf v1.2 umstellen
+  // (v1.2 ist auf 8 Schritte trainiert; unveränderte 10 Schritte mit anpassen)
+  let migrated = false;
+  for (const p of Object.values(existing)) {
+    if (p?.unet !== ANIMA_TURBO_OLD) continue;
+    p.unet = ANIMA_TURBO;
+    if (p.steps === 10) p.steps = 8;
+    migrated = true;
+  }
   // Neue eingebaute Presets einmalig ergänzen – selbst gelöschte kommen nicht zurück
   const seen = new Set(await readJson<string[]>(seenFile, ORIGINAL_BUILTINS));
   const added = Object.entries(builtinPresets()).filter(([name]) => !seen.has(name));
-  if (!added.length) return existing;
+  if (!added.length) {
+    if (migrated) await writeJson(file, existing).catch(() => {});
+    return existing;
+  }
   for (const [name, settings] of added) {
     if (!existing[name]) existing[name] = settings;
     seen.add(name);

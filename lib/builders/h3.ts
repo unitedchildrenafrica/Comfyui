@@ -101,6 +101,8 @@ export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflo
     timeline_data: JSON.stringify(timeline),
   });
 
+  if (s.refImageSize) director.ref_image_size = s.refImageSize;
+
   Object.assign(node(wf, "2739").inputs, {
     seed_value: seed,
     seed_control_state: JSON.stringify({ mode: "fixed", last_seed: String(seed), recent: [String(seed)] }),
@@ -111,6 +113,7 @@ export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflo
   node(wf, "1512:2586").inputs.unet_name = s.ditModel;
   node(wf, "1512:2588").inputs.unet_name = s.ditModel;
   node(wf, "1512:2587").inputs.clip_name = s.textEncoder;
+  if (s.videoVae) node(wf, "1512:2584").inputs.vae_name = s.videoVae;
 
   const slots = Array.from({ length: H3_MAX_LORAS }, (_, i) => {
     const l = s.loras.filter((x) => x.enabled && x.name && x.name !== "None")[i];

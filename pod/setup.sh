@@ -15,6 +15,7 @@
 #   GH_TOKEN, APP_PASSWORD, CF_TUNNEL_TOKEN   fürs Frontend (siehe start-frontend.sh)
 #   VPS_URL, POD_SECRET   Server-Modus: Pod meldet sich beim eigenen Server an (statt eigener App/Tunnel)
 #   DISCORD_WEBHOOK_URL   optional
+#   SINGULARITY_VERSION   optional: 1.3 = altes Video-Modell statt V2, beide = beide laden
 #   WITH_QWEN=1     optional (video): llama-cpp-python für den Qwen-Prompt-Schreiber bauen
 #   SKIP_FRONTEND=1 optional: kein Frontend/Tunnel starten
 
@@ -87,7 +88,7 @@ THREADS=$(( VCPU > 2 ? VCPU - 1 : 1 ))
 echo ">> Modus $MODE (Pod kann: $KIND) | vCPUs $VCPU → Threads $THREADS"
 
 # bilder inkl. Krea 2 (~17 GB: UNet 12,2 + Text-Encoder 4,9)
-NEED=75; want video && NEED=90; [ "$MODE" = alles ] && NEED=160
+NEED=75; want video && NEED=97; [ "$MODE" = alles ] && NEED=167
 FREE=$(df -BG --output=avail /workspace | tail -1 | tr -dc 0-9)
 DISK=$(df -BG --output=size /workspace | tail -1 | tr -dc 0-9)
 DISK_FULL=0
@@ -321,7 +322,8 @@ if want bilder; then
   civ "2945208?fileId=2824391" "$M/diffusion_models" anima-base-v1.0.safetensors
   civ "2945208?fileId=2824387" "$M/text_encoders"    qwen_3_06b_base.safetensors
   civ "2110009?fileId=2004692" "$M/vae"              qwen_image_vae.safetensors
-  civj "3108589?fileId=2988553" "$M/diffusion_models" "Anima Turbo"
+  # Anima Turbo v1.2 (8 Schritte, CFG 1, Euler) – ersetzt v1.0
+  civ "3497765?fileId=3409358" "$M/diffusion_models" anima-turbo-v1.2.safetensors
 
   step "6c. Bilder: Remacri-Upscaler + LoRAs"
   dl "https://huggingface.co/FacehugmanIII/4x_foolhardy_Remacri/resolve/main/4x_foolhardy_Remacri.pth" \
@@ -353,19 +355,35 @@ fi
 if want video; then
   step "7a. Video: MiniMax H3 Singularity"
   HF=https://huggingface.co
-  # SINGULARITY v1.3 (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig
-  dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors" \
-     "$M/diffusion_models" Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors "${HFH[@]}"
+  # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: V2 (gleiche Größe wie
+  # v1.3, 21 GB). SINGULARITY_VERSION=1.3 lädt wieder die alte, =beide lädt beide zum Vergleichen.
+  SING="${SINGULARITY_VERSION:-2}"
+  if [ "$SING" != "1.3" ]; then
+    dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors" \
+       "$M/diffusion_models" Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors "${HFH[@]}"
+  fi
+  if [ "$SING" = "1.3" ] || [ "$SING" = "beide" ]; then
+    dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors" \
+       "$M/diffusion_models" Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors "${HFH[@]}"
+  fi
   # Heretic Text-Encoder (unzensiert, NVFP4)
   dl "$HF/sakamakismile/Qwen3-VL-32B-Heretic-MiniMax-H3-NVFP4/resolve/main/qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors" \
      "$M/text_encoders" qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors "${HFH[@]}"
   # Offizielle REF2V-Turbo-LoRA (4-Step, Comfy-Org)
   dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors" \
      "$M/loras" minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors "${HFH[@]}"
+  # Neuere REF2V-Turbo-LoRAs (lightx2v): in der App in der LoRA-Liste statt v0.1 wählen
+  dl "$HF/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors" \
+     "$M/loras" minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors "${HFH[@]}"
+  dl "$HF/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors" \
+     "$M/loras" minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors "${HFH[@]}"
   dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors" \
      "$M/text_encoders" qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors "${HFH[@]}"
   dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors" \
      "$M/vae/MiniMaxH3" minimax_h3_video_vae_fp16.safetensors "${HFH[@]}"
+  # Schnellere Video-VAE (int8, ca. 2× schnelleres Decodieren) – in der App unter „Modelle“ wählbar
+  dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_int8_convrot.safetensors" \
+     "$M/vae/MiniMaxH3" minimax_h3_video_vae_int8_convrot.safetensors "${HFH[@]}"
   dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_audio_vae_fp32.safetensors" \
      "$M/vae/MiniMaxH3" minimax_h3_audio_vae_fp32.safetensors "${HFH[@]}"
   dl "$HF/Kijai/MiniMax-H3-TAE/resolve/main/vae_approx/taeh3.safetensors" \

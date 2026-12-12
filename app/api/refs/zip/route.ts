@@ -11,13 +11,15 @@ export const maxDuration = 3600;
 /**
  * GET /api/refs/zip            → alle Refs (jeder Tab, Tab Extra, Tab-Gruppen, übrige) als ZIP, Originalgröße
  * GET /api/refs/zip?tab=3      → nur Tab 3 (tab=0: Tab Extra)
+ * GET /api/refs/zip?lib=1      → nur die Ref-Bibliothek (Ordner und Namen wie in der App)
  * &info=1                      → { files, bytes, missing } statt ZIP
  */
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
   const tabParam = p.get("tab");
   let scope: RefZipScope = { scope: "all" };
-  if (tabParam !== null) {
+  if (p.get("lib")) scope = { scope: "library" };
+  else if (tabParam !== null) {
     const tab = Number(tabParam);
     if (!Number.isInteger(tab) || tab < 0 || tab > 100) return badRequest("Ungültiger Tab");
     scope = { scope: "tab", tab };
@@ -39,7 +41,7 @@ export async function GET(req: NextRequest) {
       zip.append(`Diese Referenzen gibt es weder auf dem Server noch auf einem Pod:\n\n${missing.join("\n")}\n`, { name: "FEHLT.txt" });
     zip.finalize();
     req.signal.addEventListener("abort", () => zip.abort());
-    const name = scope.scope === "tab" ? (scope.tab === 0 ? "refs_tab_extra" : `refs_tab_${scope.tab}`) : "refs_alle";
+    const name = scope.scope === "tab" ? (scope.tab === 0 ? "refs_tab_extra" : `refs_tab_${scope.tab}`) : scope.scope === "library" ? "refs_bibliothek" : "refs_alle";
     return new Response(Readable.toWeb(out) as ReadableStream, {
       headers: {
         "content-type": "application/zip",

@@ -72,7 +72,7 @@ const CLIP_LINE = /^(clip|szene|scene|shot|teil|part)\s*[#_\-.:]?\s*\d+[\w\- ]{0
 const NAMED_LINE = /^(name|titel|title|clip|dateiname|filename)\s*:\s*(.{1,80})$/i;
 
 /** Markdown-Reste entfernen, die Claude gern um eine Zeile setzt (# **Clip 35** `…`) */
-const plainLine = (line: string) => line.trim().replace(/^#+\s*/, "").replace(/^[*_`]+|[*_`]+$/g, "").trim();
+export const plainLine = (line: string) => line.trim().replace(/^#+\s*/, "").replace(/^[*_`]+|[*_`]+$/g, "").trim();
 
 /** Ist die Zeile eine Clip-Zeile wie „Clip 35“ / „**Clip 35**“? */
 export const isClipLine = (line: string) => CLIP_LINE.test(plainLine(line));

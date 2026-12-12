@@ -30,4 +30,8 @@ const HF = "https://huggingface.co";
 export const SETUP_LORA_LINKS: { filename: string; url: string }[] = [
   ...SETUP_LORAS.map(([filename, p]) => ({ filename, url: `${CV}/${p}` })),
   { filename: "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", url: `${HF}/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors` },
+  ...["minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"].map((filename) => ({
+    filename,
+    url: `${HF}/lightx2v/Minimax-h3-Turbo/resolve/main/${filename}`,
+  })),
 ];

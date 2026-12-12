@@ -8,9 +8,11 @@ export interface RefZipData {
   groups: { name: string; tabs: H3Ref[][] }[];
   /** alle Ref-Dateien, die der Server aufbewahrt (relativ zu DATA_DIR/refs) */
   allFiles: string[];
+  /** Ref-Bibliothek: Datei, Name und Ordner */
+  library?: { filename: string; name: string; folder: string }[];
 }
 
-export type RefZipScope = { scope: "all" } | { scope: "tab"; tab: number };
+export type RefZipScope = { scope: "all" } | { scope: "tab"; tab: number } | { scope: "library" };
 
 export interface RefZipEntry {
   zipPath: string;
@@ -40,6 +42,25 @@ export function planRefZip(d: RefZipData, scope: RefZipScope): RefZipEntry[] {
     }
   };
 
+  // Bibliothek: Ordner wie in der App, Datei heißt wie die Referenz („Mia Uniform.png“)
+  const putLibrary = () => {
+    for (const it of d.library ?? []) {
+      if (!safe(it.filename)) continue;
+      const file = base(it.filename);
+      const dot = file.lastIndexOf(".");
+      const ext = dot > 0 ? file.slice(dot) : "";
+      const folder = `Bibliothek/${folderName(it.folder || "Ohne Ordner")}`;
+      let zipPath = `${folder}/${folderName(it.name)}${ext}`;
+      for (let n = 2; used.has(zipPath); n++) zipPath = `${folder}/${folderName(it.name)}_${n}${ext}`;
+      used.add(zipPath);
+      out.push({ zipPath, filename: it.filename });
+    }
+  };
+  if (scope.scope === "library") {
+    putLibrary();
+    return out;
+  }
+
   if (scope.scope === "tab") {
     if (scope.tab === 0) put("Tab Extra", d.extra);
     else put(`Tab ${scope.tab}`, d.tabs[scope.tab - 1]);
@@ -49,6 +70,7 @@ export function planRefZip(d: RefZipData, scope: RefZipScope): RefZipEntry[] {
   d.tabs.forEach((t, i) => put(`Tab ${i + 1}`, t));
   put("Tab Extra", d.extra);
   for (const g of d.groups) g.tabs.forEach((t, i) => put(`Gruppe ${folderName(g.name)}/Tab ${i + 1}`, t));
+  putLibrary();
   const referenced = new Set(out.map((e) => e.filename));
   put(
     "Ohne Tab",

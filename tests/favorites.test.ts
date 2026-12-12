@@ -73,9 +73,24 @@ describe("Presets", () => {
     const { getPresets, deletePreset } = await import("@/lib/server/store");
     const p = await getPresets();
     expect(p["Anima Turbo"]?.cfg).toBe(1);
-    expect(p["Anima Turbo"]?.unet).toBe("anima_turboV10.safetensors");
+    expect(p["Anima Turbo"]?.unet).toBe("anima-turbo-v1.2.safetensors");
     expect(p["WAI v17"]).toBeUndefined(); // vom Nutzer gelöscht → bleibt weg
     await deletePreset("Anima Turbo");
     expect((await getPresets())["Anima Turbo"]).toBeUndefined();
+  });
+
+  it("Presets mit Anima Turbo v1.0 werden auf v1.2 umgestellt", async () => {
+    const { writeFileSync } = await import("node:fs");
+    const { getPresets } = await import("@/lib/server/store");
+    const seen = Object.keys(await getPresets());
+    writeFileSync(path.join(root, "data", "presets-builtins-seen.json"), JSON.stringify([...seen, "Anima Turbo"]));
+    writeFileSync(
+      path.join(root, "data", "presets.json"),
+      JSON.stringify({ Alt: { unet: "anima_turboV10.safetensors", steps: 10, cfg: 1 }, Eigen: { unet: "anima_turboV10.safetensors", steps: 12 }, Base: { unet: "anima-base-v1.0.safetensors", steps: 25 } }),
+    );
+    const p = await getPresets();
+    expect(p.Alt).toMatchObject({ unet: "anima-turbo-v1.2.safetensors", steps: 8 });
+    expect(p.Eigen).toMatchObject({ unet: "anima-turbo-v1.2.safetensors", steps: 12 }); // eigene Schrittzahl bleibt
+    expect(p.Base).toMatchObject({ unet: "anima-base-v1.0.safetensors", steps: 25 });
   });
 });

@@ -97,6 +97,21 @@ export function defaultImageSettings(generator: ImageGenerator): ImageSettings {
   return base;
 }
 
+/** Singularity V2 (pod/setup.sh lädt sie statt v1.3) */
+export const H3_DIT_DEFAULT = "Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors";
+/** Video-VAE aus dem Workflow-Export; die int8-Variante decodiert etwa doppelt so schnell */
+export const H3_VAE_DEFAULT = "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors";
+
+/**
+ * Gespeichertes DiT-Modell liegt nicht (mehr) auf dem Pod – z. B. v1.3 nach dem Wechsel auf V2:
+ * das Standardmodell nehmen, sonst ein anderes Singularity, sonst null (nichts ändern).
+ */
+export function h3DitFallback(current: string, available: string[]): string | null {
+  if (!available.length || available.includes(current)) return null;
+  if (available.includes(H3_DIT_DEFAULT)) return H3_DIT_DEFAULT;
+  return available.find((u) => /singularity/i.test(u)) ?? null;
+}
+
 export function defaultH3Settings(): H3Settings {
   return {
     mode: "REF2VA",
@@ -108,7 +123,7 @@ export function defaultH3Settings(): H3Settings {
     scheduler: "normal",
     sampler: "euler",
     seed: null,
-    ditModel: "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+    ditModel: H3_DIT_DEFAULT,
     textEncoder: "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors",
     loras: [],
     interpolation: true,
@@ -149,6 +164,10 @@ export const H3_STILL_RESOLUTIONS = [
 ] as const;
 export const H3_STILL_DEFAULT = H3_STILL_RESOLUTIONS[0];
 
+export const ANIMA_TURBO = "anima-turbo-v1.2.safetensors";
+/** Datei, die pod/setup.sh früher für „Anima Turbo“ geladen hat (v1.0) */
+export const ANIMA_TURBO_OLD = "anima_turboV10.safetensors";
+
 /** Vordefinierte Presets (werden beim ersten Start in DATA_DIR angelegt). */
 export function builtinPresets(): Record<string, ImageSettings> {
   return {
@@ -157,10 +176,10 @@ export function builtinPresets(): Record<string, ImageSettings> {
     "Nova 3DCG": { ...defaultImageSettings("wai"), checkpoint: "nova3DCGXL_ilV90.safetensors" },
     Pony: defaultImageSettings("pony"),
     "Aniverse Pony": { ...defaultImageSettings("pony"), checkpoint: "aniversePonyXL_v40.safetensors" },
-    // Laut Modellseite: CFG 1 und 8–12 Schritte. CFG 1 = ein Modell-Durchlauf pro Schritt statt zwei
+    // Turbo v1.2, laut Modellseite: 8 Schritte, CFG 1, Euler. CFG 1 = ein Modell-Durchlauf pro Schritt statt zwei
     "Anima Turbo": (() => {
       const a = defaultImageSettings("anima");
-      return { ...a, unet: "anima_turboV10.safetensors", steps: 10, cfg: 1, upscale: { ...a.upscale, steps: 6 } };
+      return { ...a, unet: ANIMA_TURBO, steps: 8, cfg: 1, upscale: { ...a.upscale, steps: 6 } };
     })(),
   };
 }

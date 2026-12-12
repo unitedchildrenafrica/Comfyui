@@ -6,6 +6,7 @@ import { krea2Problems } from "../krea2";
 import { buildWorkflow as buildH3, h3PromptText } from "../builders/h3";
 import { buildWorkflow as buildWai } from "../builders/wai";
 import { parseVideoBatch, settingsForItem } from "../h3batch";
+import { cleanLibrary } from "../refLibrary";
 import type { BatchRecord, H3Settings, ImageSettings, JobRecord, PromptItem } from "../types";
 import { type DetailerOptions, type InputSpec, adetailerWanted } from "../builders/detailer";
 import { ComfyPromptError, comboValues, getNodeInfo, nodeExists, queuePrompt } from "./comfy";
@@ -151,8 +152,8 @@ export function submitVideoJob(input: H3Settings) {
 }
 
 async function submitVideoJobHere(input: H3Settings) {
-  // Alle Tabs werden nur zum Abschicken mitgeschickt – im Job nur die tatsächlich benutzten Refs
-  const { refTabs: _t, refExtra: _e, ...settings } = input;
+  // Tabs und Bibliothek werden nur zum Abschicken mitgeschickt – im Job nur die tatsächlich benutzten Refs
+  const { refTabs: _t, refExtra: _e, refLibrary: _l, refPick: _p, refSource: _s, ...settings } = input;
   await ensureRefsOnPod(settings.refs ?? []);
   const seed = settings.seed ?? randomSeed();
   const wf = buildH3({ settings, seed });
@@ -188,6 +189,9 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
     tabs: settings.refTabs,
     extra: settings.refExtra,
     defaultTab: settings.refTab,
+    library: cleanLibrary(settings.refLibrary) ?? undefined,
+    pick: settings.refPick,
+    source: settings.refSource,
   });
   if (errors.length) throw new BatchParseError(errors);
   if (!items.length) throw new BatchParseError([{ block: 0, message: "Keine Prompts gefunden" }]);

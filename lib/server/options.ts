@@ -34,6 +34,10 @@ export interface Options {
     /** Video-Pod: DiT-Modelle, Text-Encoder, LoRAs (bei zwei Pods andere als auf dem Bild-Pod) */
     unets: string[];
     clips: string[];
+    /** Video-VAEs für H3 (ohne Audio-VAE und fremde Modelle) */
+    vaes: string[];
+    /** Werte von „ref_image_size“ im Director (match / max); leer = alte Node ohne das Feld */
+    refImageSizes: string[];
     loras: string[];
     modes: string[];
     samplers: string[];
@@ -75,6 +79,7 @@ const IMAGE_NODES = [
 const VIDEO_NODES = [
   "UNETLoader",
   "CLIPLoader",
+  "VAELoader",
   "LoraLoader",
   "KSamplerSelect",
   "BasicScheduler",
@@ -123,6 +128,8 @@ export async function getOptions(): Promise<Options> {
     h3: {
       unets: comboValues(vid.UNETLoader, "unet_name"),
       clips: comboValues(vid.CLIPLoader, "clip_name"),
+      vaes: comboValues(vid.VAELoader, "vae_name").filter((v) => /h3/i.test(v) && !/audio/i.test(v)),
+      refImageSizes: comboValues(vid.MiniMaxH3Director, "ref_image_size"),
       loras: videoLoras,
       modes: comboValues(vid.MiniMaxH3Director, "mode"),
       samplers: comboValues(vid.KSamplerSelect, "sampler_name"),

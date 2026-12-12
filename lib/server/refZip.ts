@@ -5,6 +5,7 @@ import { fetchFromPods } from "./comfy";
 import { config } from "./config";
 import { podFor, serverMode } from "./podLink";
 import { refCopyPath, saveRefCopy } from "./refs";
+import { getRefLibrary } from "./refLibrary";
 import { listGroups } from "./refTabGroups";
 import { getRefTabs } from "./refTabs";
 
@@ -38,8 +39,8 @@ export interface RefZipFile {
  * Server-Modus gleich gesichert. missing = weder auf dem Server noch auf einem Pod.
  */
 export async function collectRefZip(scope: RefZipScope): Promise<{ files: RefZipFile[]; missing: string[] }> {
-  const [tabs, groups, allFiles] = await Promise.all([getRefTabs(), listGroups(), serverMode() ? listRefFiles() : Promise.resolve([])]);
-  const plan: RefZipEntry[] = planRefZip({ tabs: tabs?.tabs ?? [], extra: tabs?.extra, groups, allFiles }, scope);
+  const [tabs, groups, allFiles, lib] = await Promise.all([getRefTabs(), listGroups(), serverMode() ? listRefFiles() : Promise.resolve([]), getRefLibrary()]);
+  const plan: RefZipEntry[] = planRefZip({ tabs: tabs?.tabs ?? [], extra: tabs?.extra, groups, allFiles, library: lib?.items ?? [] }, scope);
   const files: RefZipFile[] = [];
   const missing: string[] = [];
   const fetched = new Map<string, Buffer | null>();

@@ -53,7 +53,7 @@ Das ist `GH_TOKEN`.
 | Modus | Inhalt |
 |---|---|
 | `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Aniverse Pony, Pony V6, Nova 3DCG, Illu-Merge, Anima (+ Turbo, Encoder, VAE), Krea 2 Turbo (+ Encoder, 2 LoRAs), Remacri, Bild-LoRAs |
-| `video` | MiniMax H3 Singularity: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs, TAE, RIFE, H3-LoRAs, x264-Patch |
+| `video` | MiniMax H3 Singularity **V2**: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs (fp16 + schnelles int8), TAE, RIFE, H3-LoRAs (inkl. lightx2v-Turbo 4/8 Schritte), x264-Patch |
 | `alles` | beides |
 
 In jedem Modus startet es außerdem sofort im Hintergrund das Pod-Frontend und den Tunnel (`pod/start-frontend.sh`), schreibt `/workspace/start_comfy.sh` und startet ComfyUI auf Port **18188**. Am Ende prüft es die Nodes und meldet Probleme (optional per Discord). Vorhandene Dateien werden übersprungen, also bei Fehlern einfach nochmal starten.
@@ -76,7 +76,11 @@ curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.gith
 curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/unitedchildrenafrica/Comfyui/contents/pod/setup.sh?ref=main" -o /workspace/setup.sh && bash /workspace/setup.sh alles
 ```
 
-Optionen: `WITH_QWEN=1` (baut llama-cpp-python für den Qwen-Prompt-Schreiber), `SKIP_FRONTEND=1` (ohne App/Tunnel).
+Optionen: `WITH_QWEN=1` (baut llama-cpp-python für den Qwen-Prompt-Schreiber), `SKIP_FRONTEND=1` (ohne App/Tunnel), `SINGULARITY_VERSION=1.3` (altes Video-Modell statt V2, `beide` = beide laden).
+
+Platzbedarf (grob, wird vor dem Laden geprüft): `bilder` 75 GB, `video` 97 GB, `alles` 167 GB.
+
+**Modell-Stand (Dezember 2026):** Video nimmt **Singularity V2** (gleiche Größe wie v1.3). Wer im Formular noch v1.3 gewählt hat und es auf dem Pod nicht mehr gibt, wird automatisch auf V2 umgestellt (mit Hinweis). Neu dabei: die lightx2v-Turbo-LoRAs für 4 und 8 Schritte (im Video-Formular unter LoRAs wählbar – laut MiniMax halten mehr Schritte Referenzen und Ton besser), die schnellere Video-VAE `int8_convrot` (unter **Modelle → Video-VAE** wählbar, Standard bleibt fp16) und der Schalter **Referenzbilder in voller Auflösung** (genauer, deutlich langsamer). Anima Turbo ist jetzt **v1.2** (8 Schritte, CFG 1); gespeicherte Presets mit v1.0 werden umgestellt.
 
 **Speicher-Profil von ComfyUI:** `bash /workspace/start_comfy.sh video` räumt Modelle aggressiv aus der Grafikkarte (`--disable-smart-memory`). Das ist das **schnelle Profil für Videos**: Auf der 4090 bekommt das H3-Modell so das ganze VRAM; mit `bild` musste es bei jedem Step Teile nachladen (13-s-Clip ~21 statt ~11 min). Für Bilder wäre das Gift (Checkpoint, CLIP, VAE und Upscaler würden bei jedem Schritt neu geladen, ~30 statt ~11 s pro Bild). Darum installiert `setup.sh` die kleine Erweiterung `custom_nodes/pod-memory-mode`: Sie schaltet bei **Bild-Jobs** Smart Memory automatisch wieder ein und räumt vor dem ersten Video-Job nach Bildern die Grafikkarte (im Log: `[pod-memory] …`). `--cache-none` ist weg, ComfyUIs Standard `--cache-ram` räumt bei knappem RAM selbst auf. `bash /workspace/start_comfy.sh bild` lässt Modelle zwischen den Jobs geladen und lädt klassisch (`--disable-dynamic-vram`, nur auf reinen Bild-Pods). Standard: Pods mit Video (Modus „video“/„alles“) immer `video`; reine Bild-Pods `bild`.
 
@@ -283,6 +287,20 @@ Anweisung für Claude, z. B.: *„Schreib in die allererste Zeile nur `Clip <Num
 
 Im Video-Formular unter Prompt **„Batch“** wählen – oder einfach mehrere Prompts auf einmal einfügen, dann schaltet die App selbst um. Getrennt wird an Zeilen mit `---` oder vor jeder Zeile wie `Clip 35`. Einleitungssätze von Claude ohne Prompt werden übersprungen (und angezeigt), kaputte Abschnitte vor dem Start gemeldet. Alle Clips teilen Einstellungen, Referenzen und LoRAs. Jeder Clip wird ein eigener Job und **sofort serverseitig** eingereiht – der Pod arbeitet den Batch auch bei gesperrtem Handy ab. Fortschritt „x / y fertig“ mit Abbrechen wie beim Bild-Batch. Der Wecker klingelt erst, wenn der letzte Clip des Batches fertig ist.
 
+### Ref-Bibliothek (mehr als 9 Referenzen verwalten)
+
+Im Video-Formular unter **Referenzen** gibt es oben den Schalter **Ref-Tabs | Bibliothek**. Die Ref-Tabs und ihre Gruppen bleiben, wie sie sind. Die Bibliothek ist ein zweiter Topf daneben: beliebig viele Bilder, Videos und Audios (bis 400), jedes mit **Namen** und **Ordner** (z. B. „Charaktere“, „Settings“, eigene Ordner per „+ Ordner“). Sie liegt auf dem Server (`ref-library.json`), ist also auf Handy und iPad gleich.
+
+MiniMax H3 nimmt pro Clip weiterhin höchstens **9 Bilder, 3 Videos, 3 Audios** (12 Dateien). Darum wählt man pro Prompt aus:
+
+- **Antippen:** Kachel antippen = für diesen Prompt wählen. Oben steht die Auswahl mit Nummer (`<Picture 1>` …), dort lässt sie sich umsortieren. Beim 10. Bild kommt ein Hinweis.
+- **Im Prompt mit Namen:** Statt `<Picture 2>` geht auch `<Mia Uniform>`. Die Referenz kommt dann automatisch dazu, die App setzt vor dem Start die richtige Nummer ein („Prompt prüfen“ zeigt das Ergebnis). Groß/Klein, Leerzeichen, `_` und `-` sind egal.
+- **Pro Clip eine Zeile** (für Batches, über oder unter der `Clip`-Zeile): `Refs: Mia Uniform, Strand Abend` – genau diese, in dieser Reihenfolge. `Refs: keine` = ohne. Fehlt die Zeile, gilt die angetippte Auswahl. Eine `Refs:`-Zeile nimmt immer die Bibliothek, eine `Ref-Tab 3`-Zeile immer den Tab – beides im selben Batch geht, nur nicht im selben Clip.
+
+Tippfehler in der `Refs:`-Zeile stoppen den Clip vor dem Start („gibt es nicht … ähnlich: …“). **📋 Namensliste für Claude** kopiert alle Namen nach Ordnern samt Anleitung, damit Claude die `Refs:`-Zeilen gleich richtig schreibt. **⬇ Bibliothek als ZIP** lädt alles sortiert nach Ordnern herunter (`Bibliothek/<Ordner>/<Name>`), im Gesamt-ZIP der Refs ist sie auch drin. **↧ Refs aus den Tabs holen** kopiert die Dateien der Ref-Tabs in die Bibliothek (Ordner nach Tab-Name), die Tabs bleiben unverändert.
+
+Namen müssen eindeutig sein; `Picture 1`, `Subject 2` usw. sind gesperrt, weil H3 sie selbst benutzt. Im gespeicherten Job stehen immer die fertigen Referenzen – „Einstellungen übernehmen“ aus der Galerie lädt sie in die Ref-Ansicht (Tabs).
+
 ### MiniMax H3: Bilder (Thumbnails)
 
 Im Video-Formular oben unter **Ausgabe** auf **📸 Bild** stellen. Refs, Ref-Tabs, Prompt-Blöcke, LoRAs und Batch bleiben wie beim Video – ein Clip-Batch lässt sich also direkt als Thumbnail-Batch nehmen. H3 rechnet nur den kürzesten Take (0,1 s, auf das Frame-Raster gerundet), davon wird der erste Frame als PNG nach `thumbnail/<Datum>/<Clip-Name>` gespeichert. RIFE, Ton und Videodatei fallen weg.
@@ -305,6 +323,10 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
+- [ ] H3 Singularity V2: erster Clip auf dem Pod (Vergleich zu v1.3; zurück mit `SINGULARITY_VERSION=1.3`)
+- [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)
+- [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
+- [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Animieren: Lightning 1022 + NAG auf dem Pod testen (Bewegung, Mund, Zeit pro Clip)
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

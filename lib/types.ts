@@ -88,6 +88,16 @@ export interface H3Ref {
   mediaMode?: "video" | "audio" | "video_audio";
 }
 
+/** Eintrag der Ref-Bibliothek: eine Referenz mit Namen und (optional) Ordner */
+export interface LibRef extends H3Ref {
+  id: string;
+  /** eindeutiger Name – im Prompt als „<Name>“ oder in der Zeile „Refs: Name, …“ */
+  name: string;
+  /** Ordner zum Sortieren („Charaktere“, „Settings“ …), leer = ohne Ordner */
+  folder: string;
+  addedAt?: number;
+}
+
 export interface H3Settings {
   mode: string;
   duration: number;
@@ -100,6 +110,13 @@ export interface H3Settings {
   seed: number | null;
   ditModel: string;
   textEncoder: string;
+  /** Video-VAE (leer = die aus dem Workflow, fp16) */
+  videoVae?: string;
+  /**
+   * Größe der Referenzbilder: "match" = auf Videogröße verkleinert (schnell), "max" = bis 2048 px
+   * kurze Kante (genauere Gesichter/Details, deutlich langsamer)
+   */
+  refImageSize?: "match" | "max";
   loras: LoraEntry[];
   interpolation: boolean;
   livePreview: boolean;
@@ -122,6 +139,12 @@ export interface H3Settings {
   refTabs?: H3Ref[][];
   /** Nur beim Abschicken: „Tab Extra“ (refTab 0), wird nicht gespeichert */
   refExtra?: H3Ref[] | null;
+  /** Woher die Referenzen ohne Kopfzeile kommen: Ref-Tabs (Standard) oder Ref-Bibliothek */
+  refSource?: "tabs" | "library";
+  /** Nur beim Abschicken: die ganze Ref-Bibliothek (wird nicht im Job gespeichert) */
+  refLibrary?: LibRef[];
+  /** Nur beim Abschicken: angetippte Auswahl aus der Bibliothek (IDs, Reihenfolge = Tag-Nummer) */
+  refPick?: string[];
   /** Clip-Name für die Datei (z. B. „Clip 35“ → Clip_35_00001.mp4), leer = Datum/Uhrzeit */
   clipName?: string;
   /**

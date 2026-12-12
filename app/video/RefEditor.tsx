@@ -18,12 +18,12 @@ const VIDEO_MODES: { value: VideoMode; label: string }[] = [
   { value: "video_audio", label: "Bild + Ton" },
 ];
 
-function inputFile(filename: string) {
+export function inputFile(filename: string) {
   const i = filename.lastIndexOf("/");
   return { filename: i >= 0 ? filename.slice(i + 1) : filename, subfolder: i >= 0 ? filename.slice(0, i) : "", type: "input" };
 }
 
-async function upload(file: File): Promise<string> {
+export async function upload(file: File): Promise<string> {
   const form = new FormData();
   form.append("file", file);
   const res = await fetch("/api/upload", { method: "POST", body: form });
@@ -47,7 +47,21 @@ function imageLabel(mode: string, index: number) {
   return `<Picture ${index + 1}>`;
 }
 
-export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[]; onChange: (r: H3Ref[]) => void }) {
+export function RefEditor({
+  mode,
+  refs,
+  onChange,
+  nameOf,
+  noUpload,
+}: {
+  mode: string;
+  refs: H3Ref[];
+  onChange: (r: H3Ref[]) => void;
+  /** Ref-Bibliothek: Name der Referenz (steht dann statt des Dateinamens da) */
+  nameOf?: (r: H3Ref) => string | undefined;
+  /** Ref-Bibliothek: nur ordnen/entfernen/kürzen – hochgeladen wird in der Bibliothek */
+  noUpload?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const imgInput = useRef<HTMLInputElement>(null);
@@ -99,6 +113,7 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={viewUrl(inputFile(r.filename), { preview: "webp;70" })} alt="" className="aspect-square w-full object-cover" />
                 <span className="absolute left-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px]">{imageLabel(mode, i)}</span>
+                {nameOf?.(r) && <p className="truncate bg-black/60 px-1.5 pt-1 text-xs">{nameOf(r)}</p>}
                 <div className="flex justify-between bg-black/60 text-sm">
                   <button type="button" className="px-2 py-1.5" onClick={() => move(r, -1)} aria-label="nach vorne">
                     ◀
@@ -112,7 +127,7 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
                 </div>
               </div>
             ))}
-            {images.length < maxImages && (
+            {!noUpload && images.length < maxImages && (
               <button type="button" className="flex aspect-square flex-col items-center justify-center rounded-xl border border-dashed border-line text-muted" disabled={busy} onClick={() => imgInput.current?.click()}>
                 <span className="text-2xl">＋</span>
                 <span className="text-xs">
@@ -121,8 +136,8 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
               </button>
             )}
           </div>
-          <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => add(e.target.files, "image").then(() => (e.target.value = ""))} />
-          {mode === "REF2VA" && <p className="text-xs text-muted">Im Prompt (subject_definitions) mit dem Tag ansprechen, z. B. „Subject 1 is the woman in &lt;Picture 1&gt;“. Reihenfolge = Nummer.</p>}
+          {!noUpload && <input ref={imgInput} type="file" accept="image/*" multiple hidden onChange={(e) => add(e.target.files, "image").then(() => (e.target.value = ""))} />}
+          {mode === "REF2VA" && !noUpload && <p className="text-xs text-muted">Im Prompt (subject_definitions) mit dem Tag ansprechen, z. B. „Subject 1 is the woman in &lt;Picture 1&gt;“. Reihenfolge = Nummer.</p>}
         </div>
       )}
 
@@ -132,7 +147,7 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
             <div key={r.filename} className="space-y-2 rounded-xl border border-line bg-bg p-3">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-medium">{refTag(refs, r)}</span>
-                <span className="min-w-0 flex-1 truncate text-muted">{r.filename}</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{nameOf?.(r) ?? r.filename}</span>
                 <button type="button" className="btn btn-ghost px-3" onClick={() => move(r, -1)} aria-label="nach oben">
                   ▲
                 </button>
@@ -183,13 +198,13 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
               </div>
             </div>
           ))}
-          {videos.length < H3_MAX_VIDEOS && (
+          {!noUpload && videos.length < H3_MAX_VIDEOS && (
             <button type="button" className="btn btn-ghost w-full" disabled={busy} onClick={() => videoInput.current?.click()}>
               + Video-Referenz ({videos.length}/{H3_MAX_VIDEOS})
             </button>
           )}
-          <input ref={videoInput} type="file" accept={VIDEO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files, "video").then(() => (e.target.value = ""))} />
-          <p className="text-xs text-muted">
+          {!noUpload && <input ref={videoInput} type="file" accept={VIDEO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files, "video").then(() => (e.target.value = ""))} />}
+          <p className={noUpload ? "hidden" : "text-xs text-muted"}>
             Video als Vorlage für Bewegung, Szene oder Person – im Prompt mit dem Tag ansprechen, z. B. „moves like in &lt;Video 1&gt;“. „nur Ton“ macht daraus eine
             &lt;Audio&gt;-Referenz. Alle Videos zusammen max. 15 s – mit Start/Ende kürzen.
           </p>
@@ -197,7 +212,7 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
             <div key={r.filename + i} className="space-y-2 rounded-xl border border-line bg-bg p-3">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-medium">{refTag(refs, r)}</span>
-                <span className="min-w-0 flex-1 truncate text-muted">{r.filename}</span>
+                <span className="min-w-0 flex-1 truncate text-muted">{nameOf?.(r) ?? r.filename}</span>
                 <button type="button" className="btn btn-ghost px-3" onClick={() => move(r, -1)} aria-label="nach oben">
                   ▲
                 </button>
@@ -232,13 +247,13 @@ export function RefEditor({ mode, refs, onChange }: { mode: string; refs: H3Ref[
               </div>
             </div>
           ))}
-          {soundSlots > 0 && (
+          {!noUpload && soundSlots > 0 && (
             <button type="button" className="btn btn-ghost w-full" disabled={busy} onClick={() => audioInput.current?.click()}>
               + Audio-Referenz ({H3_MAX_AUDIO - soundSlots}/{H3_MAX_AUDIO} Tonspuren)
             </button>
           )}
-          <input ref={audioInput} type="file" accept={AUDIO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files, "audio").then(() => (e.target.value = ""))} />
-          <p className="text-xs text-muted">
+          {!noUpload && <input ref={audioInput} type="file" accept={AUDIO_ACCEPT} multiple hidden onChange={(e) => add(e.target.files, "audio").then(() => (e.target.value = ""))} />}
+          <p className={noUpload ? "hidden" : "text-xs text-muted"}>
             MP3, WAV, M4A, FLAC, OGG – oder ein Video (dann zählt nur der Ton). Jede Datei 2–15 s, aller Ton zusammen max. 15 s, mindestens ein Bild oder Video (Bild) nötig.
             Speaker-Zuordnung: &lt;Audio 1&gt; im Prompt der Stimme von (S1) zuordnen.
           </p>

@@ -11,12 +11,14 @@ import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented
 import { useOptions } from "@/hooks/useOptions";
 import { H3_MAX_LORAS, h3PromptText } from "@/lib/builders/h3";
 import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
-import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, defaultH3Settings } from "@/lib/defaults";
+import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, H3_VAE_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
 import { H3_BLOCK_LABELS, checkH3Prompt, emptyBlocks, nextClipName, parseH3Prompt, safeClipName, splitClipName } from "@/lib/h3prompt";
-import { parseVideoBatch } from "@/lib/h3batch";
-import { EXTRA_TAB, refTabName, refTabShort, refWarnings, tagWarnings } from "@/lib/h3refs";
+import { CLIP_MAX_SECONDS, CLIP_MIN_SECONDS, parseVideoBatch, splitClipHead } from "@/lib/h3batch";
+import { EXTRA_TAB, refLimitError, refTabName, refTabShort, refTag, refWarnings, tagWarnings } from "@/lib/h3refs";
+import { applyLibrary, resolveLibrary, unknownNamesMessage } from "@/lib/refLibrary";
 import { H3_BLOCK_KEYS, type H3Ref, type H3Settings, type JobRecord } from "@/lib/types";
 import { RefEditor, imageLimit } from "./RefEditor";
+import { RefLibraryPanel, useRefLibrary } from "./RefLibrary";
 import { RefTabsBar, emptyTabs, useRefTabs } from "./RefTabs";
 import { TabGroups } from "./TabGroups";
 import { samplerOptions } from "@/lib/samplers";
@@ -37,14 +39,18 @@ export function VideoForm() {
   const [pasteInfo, setPasteInfo] = useState<string | null>(null);
   const [jobRefs, setJobRefs] = useState<H3Ref[] | null>(null);
   const [refNote, setRefNote] = useState<string | null>(null);
+  const [modelNote, setModelNote] = useState<string | null>(null);
   const set = (patch: Partial<H3Settings>) => setS((x) => ({ ...x, ...patch }));
   const refTabs = useRefTabs();
+  const lib = useRefLibrary();
   const tabs = refTabs.tabs;
   const extra = refTabs.extra;
   // 0 = Tab Extra (nur solange es ihn gibt), sonst 1…N
   const activeTab = s.refTab === EXTRA_TAB && extra ? EXTRA_TAB : tabs ? Math.min(Math.max(1, s.refTab ?? 1), tabs.length) : 1;
   // Bis die Tabs vom Server da sind, die zuletzt benutzten Refs zeigen
-  const refs = tabs ? (activeTab === EXTRA_TAB ? (extra ?? []) : tabs[activeTab - 1]) : s.refs;
+  const tabRefs = tabs ? (activeTab === EXTRA_TAB ? (extra ?? []) : tabs[activeTab - 1]) : s.refs;
+  // Ref-Bibliothek statt Ref-Tabs (Schalter im Bereich „Referenzen“) – erst, wenn sie geladen ist
+  const useLib = s.refSource === "library" && !!lib.items;
 
   useEffect(() => {
     const stored = loadLocal<{ s: H3Settings; lastSeed: number | null }>(STORAGE_KEY, { s: defaultH3Settings(), lastSeed: null });
@@ -66,8 +72,17 @@ export function VideoForm() {
   }, []);
 
   useEffect(() => {
-    if (loaded) saveLocal(STORAGE_KEY, { s: { ...s, refs }, lastSeed });
-  }, [loaded, s, refs, lastSeed]);
+    if (loaded) saveLocal(STORAGE_KEY, { s: { ...s, refs: tabRefs }, lastSeed });
+  }, [loaded, s, tabRefs, lastSeed]);
+
+  // Gespeichertes DiT-Modell liegt nicht mehr auf dem Pod (z. B. v1.3 nach dem Wechsel auf V2)
+  useEffect(() => {
+    if (!loaded || !options) return;
+    const swap = h3DitFallback(s.ditModel, options.h3.unets);
+    if (!swap) return;
+    setModelNote(`„${s.ditModel}“ liegt nicht auf dem Pod – auf „${swap}“ umgestellt.`);
+    setS((x) => ({ ...x, ditModel: swap }));
+  }, [loaded, options, s.ditModel]);
 
   // Refs aus einem gespeicherten Job in einen passenden Tab legen, sobald die Tabs geladen sind
   useEffect(() => {
@@ -75,7 +90,7 @@ export function VideoForm() {
     // „Einstellungen übernehmen“: Refs des Videos immer in Tab Extra – Tab 1…N bleiben unberührt
     refTabs.setExtra(jobRefs);
     setJobRefs(null);
-    set({ refTab: EXTRA_TAB });
+    set({ refTab: EXTRA_TAB, refSource: "tabs" });
     setRefNote(
       jobRefs.length
         ? `${jobRefs.length === 1 ? "Die Referenz" : `Die ${jobRefs.length} Referenzen`} des Videos ${jobRefs.length === 1 ? "liegt" : "liegen"} in „Tab Extra“ – deine Tabs 1–${tabs.length} sind unverändert.`
@@ -87,11 +102,30 @@ export function VideoForm() {
   const isRef = s.mode === "REF2VA";
   const useBlocks = isRef && s.promptInput === "blocks";
   const isBatch = s.promptInput === "batch";
-  const finalPrompt = isBatch ? "" : h3PromptText(s);
+  // Einzel-Prompt mit Bibliothek: Auswahl + Namen im Text („<Mia Uniform>“) → Referenzen und <Picture n>
+  const libApplied = useMemo(
+    () => (useLib && !isBatch ? applyLibrary({ promptInput: s.promptInput, mode: s.mode, blocks: s.blocks, fullPrompt: s.fullPrompt }, lib.items!, lib.pick) : null),
+    [useLib, isBatch, s.promptInput, s.mode, s.blocks, s.fullPrompt, lib.items, lib.pick],
+  );
+  const refs = libApplied ? libApplied.settings.refs : tabRefs;
+  const refsWhere = useLib ? "der Auswahl aus der Ref-Bibliothek" : refTabName(activeTab);
+  const finalPrompt = isBatch ? "" : h3PromptText(libApplied ? { ...s, ...libApplied.settings } : s);
 
   const batch = useMemo(
-    () => (isBatch ? parseVideoBatch(s.batchText ?? "", { mode: s.mode, noDialogue: s.noDialogue, tabs: tabs ?? undefined, extra, defaultTab: activeTab }) : null),
-    [isBatch, s.batchText, s.mode, s.noDialogue, tabs, extra, activeTab],
+    () =>
+      isBatch
+        ? parseVideoBatch(s.batchText ?? "", {
+            mode: s.mode,
+            noDialogue: s.noDialogue,
+            tabs: tabs ?? undefined,
+            extra,
+            defaultTab: activeTab,
+            library: lib.items ?? undefined,
+            pick: lib.pick,
+            source: useLib ? "library" : "tabs",
+          })
+        : null,
+    [isBatch, s.batchText, s.mode, s.noDialogue, tabs, extra, activeTab, lib.items, lib.pick, useLib],
   );
   const batchReady = !!batch && batch.items.length > 0 && !batch.errors.length;
   const batchSeconds = (batch?.items ?? []).map((it) => it.duration ?? s.duration);
@@ -102,11 +136,15 @@ export function VideoForm() {
   const warnings = useMemo(() => {
     if (isBatch) return [];
     const missingTags = isRef ? tagWarnings(finalPrompt, refs) : [];
+    const unknownTags = libApplied?.resolved.unknownTags ?? [];
     return [
-      ...(missingTags.length ? [`${missingTags.join(", ")} gibt es in ${refTabName(activeTab)} nicht`] : []),
+      ...(missingTags.length ? [`${missingTags.join(", ")} gibt es in ${refsWhere} nicht`] : []),
+      ...(unknownTags.length ? [`${unknownTags.join(", ")} ist kein Name aus der Ref-Bibliothek`] : []),
       ...checkH3Prompt(finalPrompt, useBlocks ? s.blocks.overall_soundscape : finalPrompt, s.noDialogue),
     ];
-  }, [isBatch, isRef, finalPrompt, refs, activeTab, useBlocks, s.blocks.overall_soundscape, s.noDialogue]);
+  }, [isBatch, isRef, finalPrompt, refs, refsWhere, libApplied, useBlocks, s.blocks.overall_soundscape, s.noDialogue]);
+  // harte Grenze (9 Bilder, 3 Videos, 3 Tonspuren) – mit Bibliothek kann der Prompt-Text sie überschreiten
+  const refLimit = !isBatch && isRef && useLib ? refLimitError(refs) : null;
   const modes = options?.h3.modes.length ? options.h3.modes : ["REF2VA", "FL2VA", "T2VA", "I2VA", "L2VA"];
   const missing = options?.h3.missingNodes ?? [];
   const resId = H3_RESOLUTIONS.findIndex((r) => r.width === s.width && r.height === s.height);
@@ -124,22 +162,40 @@ export function VideoForm() {
       setPasteInfo(`${multi.items.length} Clips erkannt – Batch-Modus: jeder Clip wird ein eigener Job.`);
       return;
     }
-    // Erste Zeile „Clip 35“ o. Ä. wird zum Dateinamen und nicht Teil des Prompts
-    const { name, text } = splitClipName(raw);
-    const named = name ? ` Clip-Name „${name}“ übernommen.` : " Keine Clip-Zeile oben – Dateiname nach Uhrzeit.";
+    // Erste Zeile „Clip 35“ o. Ä. wird zum Dateinamen und nicht Teil des Prompts; Kopfzeilen
+    // („Refs: Mia, Strand“, „Ref-Tab 3“, „Dauer 8“) stellen Referenzen und Dauer ein
+    const head = splitClipHead(raw);
+    const { name, text } = head;
+    const more: Partial<H3Settings> = {};
+    let named = name ? ` Clip-Name „${name}“ übernommen.` : " Keine Clip-Zeile oben – Dateiname nach Uhrzeit.";
+    if (head.duration !== null && head.duration >= CLIP_MIN_SECONDS && head.duration <= CLIP_MAX_SECONDS) {
+      more.duration = head.duration;
+      named += ` Dauer ${head.duration} s.`;
+    }
+    if (head.refs !== null && lib.items) {
+      const res = resolveLibrary("", lib.items, { listed: head.refs });
+      lib.setPick(res.items.map((it) => it.id));
+      more.refSource = "library";
+      named += ` ${res.items.length} ${res.items.length === 1 ? "Referenz" : "Referenzen"} aus der Bibliothek gewählt.`;
+      if (res.unknown.length) named += ` Achtung: ${unknownNamesMessage(res.unknown, lib.items)}.`;
+    } else if (head.tab !== null && tabs && (head.tab === EXTRA_TAB ? !!extra : !!tabs[head.tab - 1])) {
+      more.refTab = head.tab;
+      more.refSource = "tabs";
+      named += ` ${refTabName(head.tab)} gewählt.`;
+    }
     const blocks = parseH3Prompt(text);
     if (blocks) {
-      set({ blocks, fullPrompt: text, promptInput: "blocks", clipName: name });
+      set({ ...more, blocks, fullPrompt: text, promptInput: "blocks", clipName: name });
       setPasteInfo(`Blöcke erkannt und verteilt.${named}`);
     } else {
-      set({ fullPrompt: text, promptInput: "full", clipName: name });
+      set({ ...more, fullPrompt: text, promptInput: "full", clipName: name });
       setPasteInfo(isRef ? `Keine vollständigen Blöcke erkannt – Text steht unverändert unter „Kompletten Prompt einfügen“.${named}` : name ? named.trim() : null);
     }
   };
   /** Ganzer Prompt (evtl. mit Clip-Zeile) statt nur ein Block? */
   const isFullPrompt = (raw: string) => {
     if (parseVideoBatch(raw, { mode: s.mode, noDialogue: s.noDialogue }).items.length >= 2) return true;
-    const { text } = splitClipName(raw);
+    const { text } = splitClipHead(raw);
     return !!parseH3Prompt(text) && (text.match(/^\s*[a-z_]+\s*:/gim)?.length ?? 0) >= 3;
   };
   const clipFile = safeClipName(s.clipName ?? "");
@@ -152,7 +208,19 @@ export function VideoForm() {
       setFailedInfo([]);
       const res = await api<{ promptIds: string[]; seeds: number[]; batchId?: string; failed?: { name: string; error: string }[] }>("/api/generate/video", {
         method: "POST",
-        json: { settings: { ...s, ...(s.still ? { stillWidth: stillW, stillHeight: stillH } : {}), refs, refTab: activeTab, refTabs: tabs ?? undefined, refExtra: extra } },
+        json: {
+          settings: {
+            ...s,
+            ...(s.still ? { stillWidth: stillW, stillHeight: stillH } : {}),
+            refs: tabRefs,
+            refTab: activeTab,
+            refTabs: tabs ?? undefined,
+            refExtra: extra,
+            refSource: useLib ? "library" : "tabs",
+            refLibrary: lib.items ?? undefined,
+            refPick: lib.pick,
+          },
+        },
       });
       setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: s.still ? "image" : "video" });
       if (res.seeds.length) setLastSeed(res.seeds[res.seeds.length - 1]);
@@ -310,7 +378,7 @@ export function VideoForm() {
           <div className="space-y-3">
             <Field
               label="Viele Prompts auf einmal"
-              hint="Prompts mit einer Zeile „---“ trennen – oder einfach jeden mit „Clip 35“, „Clip 36“ … beginnen. Die Clip-Zeile wird zum Dateinamen. Darüber eine Zeile „Ref-Tab 3“ nimmt für diesen Clip die Referenzen aus Tab 3 (sonst der gewählte Tab), eine Zeile „Dauer 8“ macht ihn 8 s lang (sonst der Regler oben). Alle anderen Einstellungen und LoRAs gelten für alle Clips. Jeder Clip wird ein eigener Job und sofort in die Warteschlange gestellt – läuft auch bei gesperrtem Handy weiter."
+              hint="Prompts mit einer Zeile „---“ trennen – oder einfach jeden mit „Clip 35“, „Clip 36“ … beginnen. Die Clip-Zeile wird zum Dateinamen. Darüber eine Zeile „Ref-Tab 3“ nimmt für diesen Clip die Referenzen aus Tab 3 (sonst der gewählte Tab), eine Zeile „Dauer 8“ macht ihn 8 s lang (sonst der Regler oben). Mit der Ref-Bibliothek: eine Zeile „Refs: Mia Uniform, Strand Abend“ nimmt genau diese Referenzen (Reihenfolge = <Picture 1>, <Picture 2> …). Alle anderen Einstellungen und LoRAs gelten für alle Clips. Jeder Clip wird ein eigener Job und sofort in die Warteschlange gestellt – läuft auch bei gesperrtem Handy weiter."
             >
               <textarea
                 className="input min-h-72 text-sm"
@@ -338,15 +406,21 @@ export function VideoForm() {
                     <li key={i} className="rounded-xl border border-line bg-bg px-3 py-2 text-sm">
                       <p>
                         <span className="text-muted">{i + 1}.</span> <span className="font-medium">{it.name || "ohne Namen (Uhrzeit)"}</span>
-                        {it.refTab !== null && isRef && (
-                          <span className="ml-2 rounded-md bg-card px-1.5 py-0.5 text-xs text-soft">
-                            {refTabShort(it.refTab)} · {it.refs?.length ?? 0} Refs
-                          </span>
+                        {it.refNames ? (
+                          <span className="ml-2 rounded-md bg-card px-1.5 py-0.5 text-xs text-soft">Bibliothek · {it.refNames.length} Refs</span>
+                        ) : (
+                          it.refTab !== null &&
+                          isRef && (
+                            <span className="ml-2 rounded-md bg-card px-1.5 py-0.5 text-xs text-soft">
+                              {refTabShort(it.refTab)} · {it.refs?.length ?? 0} Refs
+                            </span>
+                          )
                         )}
                         <span className={`ml-2 rounded-md bg-card px-1.5 py-0.5 text-xs ${it.duration !== null ? "text-accent" : "text-muted"}`}>
                           {it.duration ?? s.duration} s
                         </span>
                       </p>
+                      {it.refNames && it.refNames.length > 0 && <p className="truncate text-xs text-soft">{it.refNames.map((n, k) => `${k + 1}. ${n}`).join(" · ")}</p>}
                       {it.preview && <p className="truncate text-xs text-muted">{it.preview}</p>}
                       {it.warnings.map((w) => (
                         <p key={w} className="text-xs text-amber-200">
@@ -426,7 +500,32 @@ export function VideoForm() {
         {showPreview && !isBatch && <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl bg-bg p-3 text-xs">{finalPrompt || "(leer)"}</pre>}
       </section>
 
-      <Section title="Referenzen" defaultOpen={refs.length > 0 || (tabs?.some((t) => t.length) ?? false)} right={`${refTabShort(activeTab)} · ${refs.length}`}>
+      <Section
+        title="Referenzen"
+        defaultOpen={refs.length > 0 || (tabs?.some((t) => t.length) ?? false) || s.refSource === "library"}
+        right={useLib ? `Bibliothek · ${isBatch ? lib.pick.length : refs.length}` : `${refTabShort(activeTab)} · ${refs.length}`}
+      >
+        <Segmented
+          value={s.refSource === "library" ? "library" : "tabs"}
+          options={[
+            { value: "tabs" as const, label: "Ref-Tabs" },
+            { value: "library" as const, label: `Bibliothek${lib.items?.length ? ` (${lib.items.length})` : ""}` },
+          ]}
+          onChange={(v) => {
+            set({ refSource: v });
+            setRefNote(null);
+          }}
+        />
+        {s.refSource === "library" ? (
+          <RefLibraryPanel
+            lib={lib}
+            mode={s.mode}
+            isBatch={isBatch}
+            tabs={tabs}
+            fromPrompt={(libApplied?.resolved.items ?? []).filter((it) => libApplied!.resolved.fromText.includes(it.name)).map((it) => ({ name: it.name, tag: refTag(refs, refs[libApplied!.resolved.items.indexOf(it)]) }))}
+          />
+        ) : (
+          <>
         {tabs && (
           <TabGroups
             tabs={tabs}
@@ -475,23 +574,46 @@ export function VideoForm() {
         {refTabs.error && <ErrorBox>{refTabs.error}</ErrorBox>}
         {refNote && <p className="text-xs text-muted">{refNote}</p>}
         {/* key: beim Tab-Wechsel Upload-Zustand des Editors zurücksetzen */}
-        <RefEditor key={activeTab} mode={s.mode} refs={refs} onChange={(r) => (tabs ? refTabs.update(activeTab, r) : set({ refs: r }))} />
+        <RefEditor key={activeTab} mode={s.mode} refs={tabRefs} onChange={(r) => (tabs ? refTabs.update(activeTab, r) : set({ refs: r }))} />
+          </>
+        )}
+        {(o?.h3.refImageSizes ?? []).includes("max") && (
+          <Toggle
+            checked={s.refImageSize === "max"}
+            onChange={(v) => set({ refImageSize: v ? "max" : "match" })}
+            label="Referenzbilder in voller Auflösung"
+            hint="Aus: Referenzen werden auf die Videogröße verkleinert (schnell). An: bis 2048 px kurze Kante – genauere Gesichter und Details, vor allem bei Bildern mit mehreren Figuren oder Panels, dafür deutlich langsamer."
+          />
+        )}
       </Section>
 
       <Section title="Modelle">
         <Field label="DiT-Modell">
-          <Select value={s.ditModel} onChange={(v) => set({ ditModel: v })} options={o?.h3.unets ?? o?.unets ?? []} />
+          <Select
+            value={s.ditModel}
+            onChange={(v) => {
+              set({ ditModel: v });
+              setModelNote(null);
+            }}
+            options={o?.h3.unets ?? o?.unets ?? []}
+          />
         </Field>
+        {modelNote && <p className="text-xs text-soft">{modelNote}</p>}
         <Field label="Text-Encoder">
           <Select value={s.textEncoder} onChange={(v) => set({ textEncoder: v })} options={o?.h3.clips ?? o?.clips ?? []} />
         </Field>
-        <Field label="LoRAs">
+        {(o?.h3.vaes.length ?? 0) > 1 && (
+          <Field label="Video-VAE" hint="„int8_convrot“ decodiert etwa doppelt so schnell. Bei Bildfehlern zurück auf fp16.">
+            <Select value={s.videoVae || H3_VAE_DEFAULT} onChange={(v) => set({ videoVae: v })} options={o?.h3.vaes ?? []} />
+          </Field>
+        )}
+        <Field label="LoRAs" hint="Turbo-LoRA: neben „ref2v_turbo_4step_v0.1“ lädt das Pod-Setup jetzt auch „4step_v1.0“ und „8step_v1.1“ – immer nur eine davon aktiv lassen.">
           <LoraList loras={s.loras} onChange={(loras) => set({ loras })} available={o?.h3.loras ?? o?.loras ?? []} target="video" use={o?.loraUse} max={H3_MAX_LORAS} onReload={reload} />
         </Field>
       </Section>
 
       <Section title="Sampling">
-        <Field label="Steps">
+        <Field label="Steps" hint="Mit Turbo-LoRA reichen wenige Steps. Referenzen (Gesicht, Outfit) und Ton halten laut ComfyUI-Doku mit mehr Steps besser – bei Abweichungen 12–16 probieren.">
           <Slider value={s.steps} min={1} max={40} onChange={(v) => set({ steps: v })} />
         </Field>
         <div className="grid grid-cols-2 gap-2">
@@ -545,8 +667,13 @@ export function VideoForm() {
         </Section>
       )}
 
-      {s.mode === "REF2VA" && !isBatch && refWarnings(refs).length > 0 && (
-        <WarnBox>Referenzen in {refTabShort(activeTab)} prüfen (sonst bricht der Job ab): {refWarnings(refs).join(" ")}</WarnBox>
+      {s.mode === "REF2VA" && !isBatch && !refLimit && refWarnings(refs).length > 0 && (
+        <WarnBox>Referenzen in {useLib ? "der Auswahl" : refTabShort(activeTab)} prüfen (sonst bricht der Job ab): {refWarnings(refs).join(" ")}</WarnBox>
+      )}
+      {refLimit && (
+        <ErrorBox>
+          {refLimit} pro Prompt – Auswahl und Namen im Prompt ergeben zusammen {refs.length} Referenzen. Bitte etwas abwählen.
+        </ErrorBox>
       )}
       {submitError && (
         <ErrorBox focus>
@@ -572,7 +699,7 @@ export function VideoForm() {
         <button
           type="button"
           className="btn btn-primary h-14 w-full text-lg shadow-lg shadow-black/40"
-          disabled={submitting || (isBatch ? !batchReady : !finalPrompt) || missing.length > 0 || tooManyImages}
+          disabled={submitting || (isBatch ? !batchReady : !finalPrompt) || missing.length > 0 || tooManyImages || !!refLimit}
           onClick={generate}
         >
           {submitting
