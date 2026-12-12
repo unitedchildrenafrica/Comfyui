@@ -610,7 +610,7 @@ export function VideoForm() {
         {modelNote && <p className="text-xs text-soft">{modelNote}</p>}
         {isSingularityV2(s.ditModel) && (
           <WarnBox>
-            Singularity V2 macht Bildfehler (Kachel-Muster im Hintergrund; Nutzer melden auch dunkle, gestauchte Bilder und zu schnelle Bewegung). Empfohlen ist v1.3.{" "}
+            Seit Singularity V2 haben die Videos Kachel-Muster im Hintergrund (Verdacht, noch nicht per Vergleich bestätigt); Nutzer melden bei V2 außerdem dunkle, gestauchte Bilder und zu schnelle Bewegung. Empfohlen ist v1.3.{" "}
             {(o?.h3.unets ?? []).includes(H3_DIT_DEFAULT) ? (
               <button type="button" className="underline" onClick={() => set({ ditModel: H3_DIT_DEFAULT })}>
                 Auf v1.3 umstellen

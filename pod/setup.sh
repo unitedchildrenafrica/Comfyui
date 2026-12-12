@@ -356,7 +356,7 @@ if want video; then
   step "7a. Video: MiniMax H3 Singularity"
   HF=https://huggingface.co
   # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: v1.3. V2 (gleiche Größe,
-  # 21 GB) war kurz Standard, machte aber Bildfehler (Kachel-Hintergründe; Nutzer melden außerdem
+  # 21 GB) war kurz Standard; seitdem Kachel-Hintergründe (Verdacht, unbestätigt; Nutzer melden außerdem
   # dunkle, gestauchte Bilder und zu schnelle Bewegung). SINGULARITY_VERSION=2 lädt V2, =beide beide.
   SING="${SINGULARITY_VERSION:-1.3}"
   if [ "$SING" != "2" ]; then
