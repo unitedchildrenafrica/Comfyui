@@ -17,8 +17,10 @@ describe("Gelöscht-Vermerke", () => {
   it("alte Vermerke ohne Zeit werden verworfen, Verlauf wird neu geprüft", async () => {
     const { deletedMap } = await import("@/lib/server/mirror");
     expect(await deletedMap()).toEqual({});
-    await new Promise((r) => setTimeout(r, 700));
-    const saved = JSON.parse(readFileSync(path.join(root, "outputs-index.json"), "utf8"));
+    // Gespeichert wird verzögert – auf einem langsamen Rechner (CI) reichte eine feste Wartezeit nicht
+    const read = () => JSON.parse(readFileSync(path.join(root, "outputs-index.json"), "utf8"));
+    for (let i = 0; i < 100 && read().deleted; i++) await new Promise((r) => setTimeout(r, 100));
+    const saved = read();
     expect(saved.deleted).toBeUndefined();
     expect(saved.prompts).toEqual([]);
   });
