@@ -15,7 +15,7 @@
 #   GH_TOKEN, APP_PASSWORD, CF_TUNNEL_TOKEN   fürs Frontend (siehe start-frontend.sh)
 #   VPS_URL, POD_SECRET   Server-Modus: Pod meldet sich beim eigenen Server an (statt eigener App/Tunnel)
 #   DISCORD_WEBHOOK_URL   optional
-#   SINGULARITY_VERSION   optional: 1.3 = altes Video-Modell statt V2, beide = beide laden
+#   SINGULARITY_VERSION   optional: 2 = Singularity V2 statt v1.3, beide = beide laden (Standard: 1.3)
 #   WITH_QWEN=1     optional (video): llama-cpp-python für den Qwen-Prompt-Schreiber bauen
 #   SKIP_FRONTEND=1 optional: kein Frontend/Tunnel starten
 
@@ -355,16 +355,17 @@ fi
 if want video; then
   step "7a. Video: MiniMax H3 Singularity"
   HF=https://huggingface.co
-  # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: V2 (gleiche Größe wie
-  # v1.3, 21 GB). SINGULARITY_VERSION=1.3 lädt wieder die alte, =beide lädt beide zum Vergleichen.
-  SING="${SINGULARITY_VERSION:-2}"
-  if [ "$SING" != "1.3" ]; then
-    dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors" \
-       "$M/diffusion_models" Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors "${HFH[@]}"
-  fi
-  if [ "$SING" = "1.3" ] || [ "$SING" = "beide" ]; then
+  # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: v1.3. V2 (gleiche Größe,
+  # 21 GB) war kurz Standard, machte aber Bildfehler (Kachel-Hintergründe; Nutzer melden außerdem
+  # dunkle, gestauchte Bilder und zu schnelle Bewegung). SINGULARITY_VERSION=2 lädt V2, =beide beide.
+  SING="${SINGULARITY_VERSION:-1.3}"
+  if [ "$SING" != "2" ]; then
     dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors" \
        "$M/diffusion_models" Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors "${HFH[@]}"
+  fi
+  if [ "$SING" = "2" ] || [ "$SING" = "beide" ]; then
+    dl "$HF/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors" \
+       "$M/diffusion_models" Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors "${HFH[@]}"
   fi
   # Heretic Text-Encoder (unzensiert, NVFP4)
   dl "$HF/sakamakismile/Qwen3-VL-32B-Heretic-MiniMax-H3-NVFP4/resolve/main/qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors" \

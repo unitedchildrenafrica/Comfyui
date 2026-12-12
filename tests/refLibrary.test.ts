@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildWorkflow as buildH3 } from "@/lib/builders/h3";
-import { H3_DIT_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
+import { H3_DIT_DEFAULT, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
 import { parseVideoBatch, settingsForItem, splitClipHead } from "@/lib/h3batch";
 import {
   applyLibrary,
@@ -266,14 +266,17 @@ describe("Refs-ZIP mit Bibliothek", () => {
 });
 
 describe("Video-Modelle", () => {
-  it("Standard ist Singularity V2; ein fehlendes Modell wird auf ein vorhandenes umgestellt", () => {
-    const old = "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors";
+  it("Standard ist Singularity v1.3; ein fehlendes Modell wird auf ein vorhandenes umgestellt", () => {
+    const v2 = "Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors";
+    expect(H3_DIT_DEFAULT).toBe("Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors");
     expect(defaultH3Settings().ditModel).toBe(H3_DIT_DEFAULT);
-    expect(h3DitFallback(old, [H3_DIT_DEFAULT, "anima-base-v1.0.safetensors"])).toBe(H3_DIT_DEFAULT);
-    expect(h3DitFallback(H3_DIT_DEFAULT, [old])).toBe(old); // alter Pod: nur v1.3 da
-    expect(h3DitFallback(old, [old, H3_DIT_DEFAULT])).toBeNull(); // beide da → Wahl bleibt
-    expect(h3DitFallback(old, [])).toBeNull(); // Pod nicht erreichbar → nichts ändern
-    expect(h3DitFallback(old, ["anima-base-v1.0.safetensors"])).toBeNull();
+    expect(h3DitFallback(v2, [H3_DIT_DEFAULT, "anima-base-v1.0.safetensors"])).toBe(H3_DIT_DEFAULT);
+    expect(h3DitFallback(H3_DIT_DEFAULT, [v2])).toBe(v2); // Pod hat nur V2
+    expect(h3DitFallback(v2, [v2, H3_DIT_DEFAULT])).toBeNull(); // beide da → Wahl bleibt
+    expect(h3DitFallback(v2, [])).toBeNull(); // Pod nicht erreichbar → nichts ändern
+    expect(h3DitFallback(v2, ["anima-base-v1.0.safetensors"])).toBeNull();
+    expect(isSingularityV2(v2)).toBe(true);
+    expect(isSingularityV2(H3_DIT_DEFAULT)).toBe(false);
   });
 
   it("Referenzgröße und Video-VAE landen im Workflow, ohne Angabe bleibt der Export", () => {

@@ -98,13 +98,15 @@ export function defaultImageSettings(generator: ImageGenerator): ImageSettings {
   return base;
 }
 
-/** Singularity V2 (pod/setup.sh lädt sie statt v1.3) */
-export const H3_DIT_DEFAULT = "Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors";
+/** Singularity v1.3 (pod/setup.sh lädt sie; V2 nur noch auf Wunsch – sie machte Bildfehler) */
+export const H3_DIT_DEFAULT = "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors";
+/** Singularity V2: Hinweis im Formular, wenn sie gewählt ist */
+export const isSingularityV2 = (name: string) => /singularity.*v2/i.test(name);
 /** Video-VAE aus dem Workflow-Export; die int8-Variante decodiert etwa doppelt so schnell */
 export const H3_VAE_DEFAULT = "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors";
 
 /**
- * Gespeichertes DiT-Modell liegt nicht (mehr) auf dem Pod – z. B. v1.3 nach dem Wechsel auf V2:
+ * Gespeichertes DiT-Modell liegt nicht (mehr) auf dem Pod – z. B. V2 auf einem neuen Pod mit v1.3:
  * das Standardmodell nehmen, sonst ein anderes Singularity, sonst null (nichts ändern).
  */
 export function h3DitFallback(current: string, available: string[]): string | null {

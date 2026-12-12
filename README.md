@@ -53,7 +53,7 @@ Das ist `GH_TOKEN`.
 | Modus | Inhalt |
 |---|---|
 | `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Aniverse Pony, Pony V6, Nova 3DCG, Illu-Merge, Anima (+ Turbo, Encoder, VAE), Krea 2 Turbo (+ Encoder, 2 LoRAs), Remacri, Bild-LoRAs |
-| `video` | MiniMax H3 Singularity **V2**: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs (fp16 + schnelles int8), TAE, RIFE, H3-LoRAs (inkl. lightx2v-Turbo 4/8 Schritte), x264-Patch |
+| `video` | MiniMax H3 Singularity **v1.3**: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs (fp16 + schnelles int8), TAE, RIFE, H3-LoRAs (inkl. lightx2v-Turbo 4/8 Schritte), x264-Patch |
 | `alles` | beides |
 
 In jedem Modus startet es außerdem sofort im Hintergrund das Pod-Frontend und den Tunnel (`pod/start-frontend.sh`), schreibt `/workspace/start_comfy.sh` und startet ComfyUI auf Port **18188**. Am Ende prüft es die Nodes und meldet Probleme (optional per Discord). Vorhandene Dateien werden übersprungen, also bei Fehlern einfach nochmal starten.
@@ -76,11 +76,11 @@ curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.gith
 curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" "https://api.github.com/repos/unitedchildrenafrica/Comfyui/contents/pod/setup.sh?ref=main" -o /workspace/setup.sh && bash /workspace/setup.sh alles
 ```
 
-Optionen: `WITH_QWEN=1` (baut llama-cpp-python für den Qwen-Prompt-Schreiber), `SKIP_FRONTEND=1` (ohne App/Tunnel), `SINGULARITY_VERSION=1.3` (altes Video-Modell statt V2, `beide` = beide laden).
+Optionen: `WITH_QWEN=1` (baut llama-cpp-python für den Qwen-Prompt-Schreiber), `SKIP_FRONTEND=1` (ohne App/Tunnel), `SINGULARITY_VERSION=2` (Singularity V2 statt v1.3, `beide` = beide laden).
 
 Platzbedarf (grob, wird vor dem Laden geprüft): `bilder` 75 GB, `video` 97 GB, `alles` 167 GB.
 
-**Modell-Stand (Dezember 2026):** Video nimmt **Singularity V2** (gleiche Größe wie v1.3). Wer im Formular noch v1.3 gewählt hat und es auf dem Pod nicht mehr gibt, wird automatisch auf V2 umgestellt (mit Hinweis). Neu dabei: die lightx2v-Turbo-LoRAs für 4 und 8 Schritte (im Video-Formular unter LoRAs wählbar – laut MiniMax halten mehr Schritte Referenzen und Ton besser), die schnellere Video-VAE `int8_convrot` (unter **Modelle → Video-VAE** wählbar, Standard bleibt fp16) und der Schalter **Referenzbilder in voller Auflösung** (genauer, deutlich langsamer). Anima Turbo ist jetzt **v1.2** (8 Schritte, CFG 1); gespeicherte Presets mit v1.0 werden umgestellt.
+**Modell-Stand (Dezember 2026):** Video nimmt wieder **Singularity v1.3**. V2 war kurz Standard, machte aber Bildfehler (Kachel-Muster im Hintergrund; in den Diskussionen zum Modell melden Nutzer außerdem dunkle und gestauchte Bilder, zu schnelle Bewegung und Rückschritte beim Ton). Ist V2 im Formular gewählt, steht dort ein Hinweis mit „Auf v1.3 umstellen“; liegt v1.3 nicht auf dem Pod, unter **Modelle** per Link in `diffusion_models` laden: `https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity/resolve/main/Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors`. Neu dabei: die lightx2v-Turbo-LoRAs für 4 und 8 Schritte (im Video-Formular unter LoRAs wählbar – laut MiniMax halten mehr Schritte Referenzen und Ton besser), die schnellere Video-VAE `int8_convrot` (unter **Modelle → Video-VAE** wählbar, Standard bleibt fp16) und der Schalter **Referenzbilder in voller Auflösung** (genauer, deutlich langsamer). Anima Turbo ist jetzt **v1.2** (8 Schritte, CFG 1); gespeicherte Presets mit v1.0 werden umgestellt.
 
 **Speicher-Profil von ComfyUI:** `bash /workspace/start_comfy.sh video` räumt Modelle aggressiv aus der Grafikkarte (`--disable-smart-memory`). Das ist das **schnelle Profil für Videos**: Auf der 4090 bekommt das H3-Modell so das ganze VRAM; mit `bild` musste es bei jedem Step Teile nachladen (13-s-Clip ~21 statt ~11 min). Für Bilder wäre das Gift (Checkpoint, CLIP, VAE und Upscaler würden bei jedem Schritt neu geladen, ~30 statt ~11 s pro Bild). Darum installiert `setup.sh` die kleine Erweiterung `custom_nodes/pod-memory-mode`: Sie schaltet bei **Bild-Jobs** Smart Memory automatisch wieder ein und räumt vor dem ersten Video-Job nach Bildern die Grafikkarte (im Log: `[pod-memory] …`). `--cache-none` ist weg, ComfyUIs Standard `--cache-ram` räumt bei knappem RAM selbst auf. `bash /workspace/start_comfy.sh bild` lässt Modelle zwischen den Jobs geladen und lädt klassisch (`--disable-dynamic-vram`, nur auf reinen Bild-Pods). Standard: Pods mit Video (Modus „video“/„alles“) immer `video`; reine Bild-Pods `bild`.
 
@@ -326,7 +326,6 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
-- [ ] H3 Singularity V2: erster Clip auf dem Pod (Vergleich zu v1.3; zurück mit `SINGULARITY_VERSION=1.3`)
 - [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)
 - [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
 - [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod

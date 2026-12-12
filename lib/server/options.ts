@@ -128,7 +128,8 @@ export async function getOptions(): Promise<Options> {
     h3: {
       unets: comboValues(vid.UNETLoader, "unet_name"),
       clips: comboValues(vid.CLIPLoader, "clip_name"),
-      vaes: comboValues(vid.VAELoader, "vae_name").filter((v) => /h3/i.test(v) && !/audio/i.test(v)),
+      vaes: comboValues(vid.VAELoader, "vae_name")// ohne Audio-VAE und ohne die kleine Vorschau-VAE (taeh3)
+        .filter((v) => /h3/i.test(v) && !/audio/i.test(v) && !/(^|\/)tae/i.test(v)),
       refImageSizes: comboValues(vid.MiniMaxH3Director, "ref_image_size"),
       loras: videoLoras,
       modes: comboValues(vid.MiniMaxH3Director, "mode"),

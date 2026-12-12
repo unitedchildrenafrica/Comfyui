@@ -11,7 +11,7 @@ import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented
 import { useOptions } from "@/hooks/useOptions";
 import { H3_MAX_LORAS, h3PromptText } from "@/lib/builders/h3";
 import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
-import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, H3_VAE_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
+import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, H3_DIT_DEFAULT, H3_VAE_DEFAULT, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
 import { H3_BLOCK_LABELS, checkH3Prompt, emptyBlocks, nextClipName, parseH3Prompt, safeClipName, splitClipName } from "@/lib/h3prompt";
 import { CLIP_MAX_SECONDS, CLIP_MIN_SECONDS, parseVideoBatch, splitClipHead } from "@/lib/h3batch";
 import { AUDIO_CUT_DEFAULT, EXTRA_TAB, audioCutSeconds, cutAudio, refLimitError, refTabName, refTabShort, refTag, refWarnings, tagWarnings } from "@/lib/h3refs";
@@ -75,7 +75,7 @@ export function VideoForm() {
     if (loaded) saveLocal(STORAGE_KEY, { s: { ...s, refs: tabRefs }, lastSeed });
   }, [loaded, s, tabRefs, lastSeed]);
 
-  // Gespeichertes DiT-Modell liegt nicht mehr auf dem Pod (z. B. v1.3 nach dem Wechsel auf V2)
+  // Gespeichertes DiT-Modell liegt nicht auf dem Pod (z. B. V2 gewählt, neuer Pod hat nur v1.3)
   useEffect(() => {
     if (!loaded || !options) return;
     const swap = h3DitFallback(s.ditModel, options.h3.unets);
@@ -608,6 +608,24 @@ export function VideoForm() {
           />
         </Field>
         {modelNote && <p className="text-xs text-soft">{modelNote}</p>}
+        {isSingularityV2(s.ditModel) && (
+          <WarnBox>
+            Singularity V2 macht Bildfehler (Kachel-Muster im Hintergrund; Nutzer melden auch dunkle, gestauchte Bilder und zu schnelle Bewegung). Empfohlen ist v1.3.{" "}
+            {(o?.h3.unets ?? []).includes(H3_DIT_DEFAULT) ? (
+              <button type="button" className="underline" onClick={() => set({ ditModel: H3_DIT_DEFAULT })}>
+                Auf v1.3 umstellen
+              </button>
+            ) : (
+              <>
+                v1.3 liegt nicht auf diesem Pod: unter{" "}
+                <Link href="/modelle" className="underline">
+                  Modelle
+                </Link>{" "}
+                per Link in „diffusion_models“ laden, dann hier wählen.
+              </>
+            )}
+          </WarnBox>
+        )}
         <Field label="Text-Encoder">
           <Select value={s.textEncoder} onChange={(v) => set({ textEncoder: v })} options={o?.h3.clips ?? o?.clips ?? []} />
         </Field>
