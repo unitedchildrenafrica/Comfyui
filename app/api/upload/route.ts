@@ -13,8 +13,10 @@ export async function POST(req: NextRequest) {
     const file = form.get("file");
     if (!(file instanceof File)) return badRequest("Keine Datei");
     const data = Buffer.from(await file.arrayBuffer());
+    // nur der Dateiname, nie ein Pfad (Ordner-Upload im Browser schickt sonst „Ordner/Datei“)
+    const name = file.name.split(/[\\/]/).pop() || "upload";
     const out = new FormData();
-    out.append("image", new Blob([new Uint8Array(data)], { type: file.type }), file.name);
+    out.append("image", new Blob([new Uint8Array(data)], { type: file.type }), name);
     out.append("type", "input");
     out.append("overwrite", "false");
     let res: Response;
@@ -26,7 +28,7 @@ export async function POST(req: NextRequest) {
       // die Datei automatisch auf den Pod geladen (ensureRefsOnPod) – Ref-Tabs lassen sich so
       // auch ohne laufenden Pod vorbereiten.
       if (!(serverMode() && err instanceof ComfyUnavailableError)) throw err;
-      const filename = offlineName(file.name);
+      const filename = offlineName(name);
       if (!refCopyPath(filename)) throw err;
       await saveRefCopy(filename, data);
       return Response.json({ filename, name: filename, subfolder: "", pending: true });

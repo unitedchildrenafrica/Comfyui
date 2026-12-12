@@ -25,7 +25,9 @@ export function inputFile(filename: string) {
 
 export async function upload(file: File): Promise<string> {
   const form = new FormData();
-  form.append("file", file);
+  // Name ausdrücklich mitgeben: Bei Dateien aus dem Ordner-Picker schickt der Browser sonst den
+  // ganzen Pfad („Love Island/Elsa/front.png“) als Dateinamen
+  form.append("file", file, file.name.split(/[\\/]/).pop() || "upload");
   const res = await fetch("/api/upload", { method: "POST", body: form });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error ?? "Upload fehlgeschlagen");

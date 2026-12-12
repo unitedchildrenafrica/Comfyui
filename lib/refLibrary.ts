@@ -10,9 +10,12 @@ import { refTag } from "./h3refs";
 import type { H3Blocks, H3Ref, H3Settings, LibRef } from "./types";
 import { H3_BLOCK_KEYS } from "./types";
 
-export const LIB_MAX_ITEMS = 400;
+export const LIB_MAX_ITEMS = 1000;
 export const LIB_NAME_MAX = 40;
-export const LIB_FOLDER_MAX = 30;
+/** Länge eines Ordnernamens (ein Abschnitt des Pfads) */
+export const LIB_FOLDER_MAX = 40;
+/** Unterordner-Tiefe („A/B/C/D/E/F“) */
+export const LIB_FOLDER_DEPTH = 6;
 /** Ordner, die immer als Vorschlag erscheinen */
 export const LIB_FOLDER_DEFAULTS = ["Charaktere", "Settings"];
 
@@ -32,7 +35,44 @@ export const LIB_DESC_MAX = 160;
 /** Beschreibung für Claude: eine Zeile, gekürzt */
 export const cleanLibDesc = (input: unknown) => (typeof input === "string" ? input.replace(/\s+/g, " ").trim().slice(0, LIB_DESC_MAX).trim() : "");
 
-export const cleanLibFolder = (input: unknown) => (typeof input === "string" ? input.replace(/[<>\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LIB_FOLDER_MAX).trim() : "");
+/**
+ * Ordner-Pfad säubern: Abschnitte durch „/“ getrennt („Love Island/Charakter/Elsa“), jeder
+ * ohne Sonderzeichen; „.“, „..“ und leere Abschnitte fallen weg.
+ */
+export function cleanLibFolder(input: unknown): string {
+  if (typeof input !== "string") return "";
+  return input
+    .split(/[\\/]+/)
+    .map((part) => part.replace(/[<>:\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, LIB_FOLDER_MAX).trim())
+    .filter((part) => part && part !== "." && part !== "..")
+    .slice(0, LIB_FOLDER_DEPTH)
+    .join("/");
+}
+
+export const folderParts = (folder: string) => (folder ? folder.split("/") : []);
+/** Anzeige eines Pfads: „Love Island › Charakter › Elsa“ */
+export const folderLabel = (folder: string) => folderParts(folder).join(" › ");
+export const parentFolder = (folder: string) => folderParts(folder).slice(0, -1).join("/");
+/** Liegt der Ordner `folder` in `path` (oder ist er es)? "" = alles */
+export const inFolder = (folder: string, path: string) => !path || folder === path || folder.startsWith(`${path}/`);
+
+/** Direkte Unterordner von `path` (volle Pfade), sortiert */
+export function childFolders(folders: string[], path: string): string[] {
+  const depth = folderParts(path).length;
+  const out = new Set<string>();
+  for (const f of folders) {
+    if (!f || f === path || !inFolder(f, path)) continue;
+    out.add(folderParts(f).slice(0, depth + 1).join("/"));
+  }
+  return [...out].sort((a, b) => a.localeCompare(b, "de", { numeric: true, sensitivity: "base" }));
+}
+
+/** Ordner umbenennen/verschieben: alle Einträge darin (auch in Unterordnern) ziehen mit */
+export function moveFolder<T extends { folder: string }>(items: T[], from: string, to: string): T[] {
+  const target = cleanLibFolder(to);
+  if (!from || target === from) return items;
+  return items.map((it) => (inFolder(it.folder, from) ? { ...it, folder: cleanLibFolder(target + it.folder.slice(from.length)) } : it));
+}
 
 /** Darf eine Referenz so heißen? Fehlertext oder null */
 export function libNameError(name: string, others: { name: string }[]): string | null {
@@ -218,6 +258,94 @@ export function libFolders(library: { folder: string }[]): string[] {
 
 export const sortByName = <T extends { name: string }>(items: T[]) => [...items].sort((a, b) => a.name.localeCompare(b.name, "de", { numeric: true, sensitivity: "base" }));
 
+const EXT_KIND: Record<string, H3Ref["kind"]> = {};
+for (const e of ["png", "jpg", "jpeg", "webp", "bmp", "gif", "avif", "heic", "heif", "tif", "tiff"]) EXT_KIND[e] = "image";
+for (const e of ["mp4", "mov", "webm", "mkv", "m4v"]) EXT_KIND[e] = "video";
+for (const e of ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus"]) EXT_KIND[e] = "audio";
+
+/** Bild, Video oder Audio? Nach Dateiendung, sonst nach MIME-Typ; null = keine Referenz-Datei */
+export function refKindOfFile(name: string, type = ""): H3Ref["kind"] | null {
+  const ext = name.toLowerCase().match(/\.([a-z0-9]{2,5})$/)?.[1] ?? "";
+  if (EXT_KIND[ext]) return EXT_KIND[ext];
+  const major = type.split("/")[0];
+  return major === "image" || major === "video" || major === "audio" ? major : null;
+}
+
+export interface FolderUploadEntry {
+  /** Position in der übergebenen Dateiliste */
+  index: number;
+  kind: H3Ref["kind"];
+  folder: string;
+  name: string;
+  origin: string;
+}
+
+export interface FolderUploadPlan {
+  entries: FolderUploadEntry[];
+  /** schon in der Bibliothek (gleicher Pfad wie bei einem früheren Upload) */
+  existing: number;
+  /** keine Bilder/Videos/Audios (Textdateien, .DS_Store …) */
+  ignored: string[];
+  /** passten nicht mehr in die Bibliothek */
+  overLimit: number;
+  /** neue Ordner-Pfade, sortiert */
+  folders: string[];
+}
+
+/**
+ * Ordner- oder ZIP-Upload planen: Aus „Love Island/Charakter/Elsa/front.png“ wird die Referenz
+ * „front“ im Ordner „Love Island › Charakter › Elsa“. `base` = Ordner, in dem man gerade steht.
+ * Gibt es einen Dateinamen mehrfach (jede Figur hat ein „front.png“), bekommen alle davon den
+ * Ordnernamen davor: „Elsa front“, „Rapunzel front“.
+ */
+export function planFolderUpload(files: { path: string; type?: string }[], base: string, library: Pick<LibRef, "name" | "origin">[]): FolderUploadPlan {
+  const plan: FolderUploadPlan = { entries: [], existing: 0, ignored: [], overLimit: 0, folders: [] };
+  const known = new Set(library.map((it) => it.origin).filter(Boolean));
+  const names: { name: string }[] = library.map((it) => ({ name: it.name }));
+  const folders = new Set<string>();
+  const sorted = files
+    .map((f, index) => {
+      const parts = f.path.split(/[\\/]+/).filter(Boolean);
+      const file = parts.pop() ?? "";
+      return { ...f, index, parts, file, hidden: !file || file.startsWith(".") || parts.some((p) => p === "__MACOSX" || p.startsWith(".")) };
+    })
+    .filter((f) => !f.hidden)
+    .sort((a, b) => a.path.localeCompare(b.path, "de", { numeric: true, sensitivity: "base" }));
+  // wie oft kommt ein Name vor (in diesem Upload und in der Bibliothek)?
+  const seen = new Map<string, number>();
+  const count = (n: string) => seen.set(normName(n), (seen.get(normName(n)) ?? 0) + 1);
+  library.forEach((it) => count(it.name));
+  sorted.forEach((f) => refKindOfFile(f.file, f.type) && count(nameFromFile(f.file) || "Ref"));
+  for (const f of sorted) {
+    const { parts, file } = f;
+    const kind = refKindOfFile(file, f.type);
+    if (!kind) {
+      plan.ignored.push(f.path);
+      continue;
+    }
+    const folder = cleanLibFolder([base, ...parts].join("/"));
+    const origin = `${folder}/${file}`.replace(/^\//, "");
+    if (known.has(origin)) {
+      plan.existing++;
+      continue;
+    }
+    if (library.length + plan.entries.length >= LIB_MAX_ITEMS) {
+      plan.overLimit++;
+      continue;
+    }
+    known.add(origin);
+    const plain = nameFromFile(file) || "Ref";
+    const last = folderParts(folder).pop() ?? "";
+    const wanted = (seen.get(normName(plain)) ?? 0) > 1 && last && !normName(plain).startsWith(normName(last)) ? cleanLibName(`${last} ${plain}`) : plain;
+    const name = uniqueLibName(wanted, names);
+    names.push({ name });
+    if (folder) folders.add(folder);
+    plan.entries.push({ index: f.index, kind, folder, name, origin });
+  }
+  plan.folders = [...folders].sort((a, b) => a.localeCompare(b, "de", { numeric: true }));
+  return plan;
+}
+
 /**
  * Anleitung für den Claude-Chat, der die Prompts schreibt: wie Referenzen aus der Bibliothek
  * angegeben werden. Steht wortgleich in docs/claude-ref-bibliothek.md (Test prüft das).
@@ -244,7 +372,7 @@ NAMEN
 - Schreib die Namen genau wie in der Liste. Erfinde keine neuen und wandle keine ab: Ein unbekannter Name stoppt den Clip.
 - Du siehst die Dateien nicht. Was eine Referenz zeigt, steht in der Liste hinter dem Gedankenstrich. Fehlt die Beschreibung und der Name reicht dir nicht, frag mich, statt zu raten.
 - Fehlt für eine Szene eine passende Referenz, sag es mir in einem Satz vor dem ersten Clip und schreib den Clip ohne sie.
-- Die Überschriften in der Liste (Charaktere, Settings ...) sind nur Ordner und gehören nicht zum Namen. "(Video)" und "(Audio)" hinter einem Namen gehören auch nicht dazu.
+- Die Überschriften in der Liste (Charaktere, Settings, auch mit Unterordnern wie "Serie / Charakter / Elsa") sind nur Ordner und gehören nicht zum Namen. Sie sagen dir aber, wozu eine Referenz gehört. "(Video)" und "(Audio)" hinter einem Namen gehören auch nicht dazu.
 
 MEHRERE CLIPS
 Schreib die Clips nacheinander in einen Code-Block. Jeder beginnt mit seiner Zeile "Clip <Nummer>", zwischen zwei Clips steht eine Zeile mit ---.
@@ -265,7 +393,7 @@ summary:
 export function libraryListText(library: LibRef[]): string {
   const kind = (it: LibRef) => (it.kind === "image" ? "" : it.kind === "video" ? " (Video)" : " (Audio)");
   const blocks = libFolders(library).map((folder) =>
-    [`${folder || "Ohne Ordner"}:`, ...sortByName(library.filter((it) => it.folder === folder)).map((it) => `- ${it.name}${kind(it)}${it.desc ? ` — ${it.desc}` : ""}`)].join("\n"),
+    [`${folderParts(folder).join(" / ") || "Ohne Ordner"}:`, ...sortByName(library.filter((it) => it.folder === folder)).map((it) => `- ${it.name}${kind(it)}${it.desc ? ` — ${it.desc}` : ""}`)].join("\n"),
   );
   return ["MEINE REF-BIBLIOTHEK (ersetzt jede ältere Liste)", ...blocks].join("\n\n");
 }
@@ -295,6 +423,7 @@ export function cleanLibrary(input: unknown): LibRef[] | null {
       filename: r.filename,
     };
     for (const k of ["trimStart", "trimEnd", "duration", "addedAt"] as const) if (num(r[k]) !== undefined) it[k] = num(r[k]);
+    if (typeof r.origin === "string" && r.origin && r.origin.length <= 400) it.origin = r.origin;
     if (r.kind === "video" && MODES.has(r.mediaMode as string)) it.mediaMode = r.mediaMode as H3Ref["mediaMode"];
     items.push(it);
   }

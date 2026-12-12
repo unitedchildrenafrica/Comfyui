@@ -289,7 +289,9 @@ Im Video-Formular unter Prompt **„Batch“** wählen – oder einfach mehrere 
 
 ### Ref-Bibliothek (mehr als 9 Referenzen verwalten)
 
-Im Video-Formular unter **Referenzen** gibt es oben den Schalter **Ref-Tabs | Bibliothek**. Die Ref-Tabs und ihre Gruppen bleiben, wie sie sind. Die Bibliothek ist ein zweiter Topf daneben: beliebig viele Bilder, Videos und Audios (bis 400), jedes mit **Namen** und **Ordner** (z. B. „Charaktere“, „Settings“, eigene Ordner per „+ Ordner“). Sie liegt auf dem Server (`ref-library.json`), ist also auf Handy und iPad gleich.
+Im Video-Formular unter **Referenzen** gibt es oben den Schalter **Ref-Tabs | Bibliothek**. Die Ref-Tabs und ihre Gruppen bleiben, wie sie sind. Die Bibliothek ist ein zweiter Topf daneben: beliebig viele Bilder, Videos und Audios (bis 1000), jedes mit **Namen** und **Ordner** (z. B. „Charaktere“, „Settings“, eigene Ordner per „+ Ordner“, auch Unterordner). Sie liegt auf dem Server (`ref-library.json`), ist also auf Handy und iPad gleich.
+
+**Ganze Ordner hochladen:** „📁 Ganzer Ordner“ nimmt einen Ordner samt Unterordnern, z. B. `Love Island/Settings/…` und `Love Island/Charakter/Elsa/…`. Die Unterordner werden Ordner der Bibliothek zum Durchklicken (Pfad oben: *Bibliothek › Love Island › Charakter › Elsa*, Ordner-Kacheln mit Vorschaubild und Anzahl, „Alle N zeigen“ klappt alles darunter auf). Der Name einer Referenz ist der Dateiname; gibt es ihn mehrfach (jede Figur hat ein `front.png`), kommt der Ordner davor („Elsa front“, „Rapunzel front“). Denselben Ordner nochmal hochladen holt nur neue Dateien nach, `.DS_Store`, Textdateien usw. werden übersprungen. Wo sich kein Ordner wählen lässt (iPhone vor iOS 18.4): den Ordner in „Dateien“ komprimieren und über „🗜 Ordner als ZIP“ hochladen – entpackt wird im Browser. Ein Ordner lässt sich umbenennen (✎) und samt Inhalt aus der Bibliothek nehmen (🗑).
 
 MiniMax H3 nimmt pro Clip weiterhin höchstens **9 Bilder, 3 Videos, 3 Audios** (12 Dateien). Darum wählt man pro Prompt aus:
 
@@ -327,6 +329,7 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)
 - [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
 - [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod
+- [ ] Ref-Bibliothek: Ordner-Upload am iPhone/iPad (Ordner-Picker und ZIP aus „Dateien“), großer Ordner mit 100+ Bildern
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Animieren: Lightning 1022 + NAG auf dem Pod testen (Bewegung, Mund, Zeit pro Clip)
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

@@ -49,7 +49,8 @@ export function planRefZip(d: RefZipData, scope: RefZipScope): RefZipEntry[] {
       const file = base(it.filename);
       const dot = file.lastIndexOf(".");
       const ext = dot > 0 ? file.slice(dot) : "";
-      const folder = `Bibliothek/${folderName(it.folder || "Ohne Ordner")}`;
+      // Unterordner bleiben Unterordner („Love Island/Charakter/Elsa“)
+      const folder = `Bibliothek/${(it.folder || "Ohne Ordner").split("/").map(folderName).join("/")}`;
       let zipPath = `${folder}/${folderName(it.name)}${ext}`;
       for (let n = 2; used.has(zipPath); n++) zipPath = `${folder}/${folderName(it.name)}_${n}${ext}`;
       used.add(zipPath);

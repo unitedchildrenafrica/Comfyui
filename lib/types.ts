@@ -93,8 +93,10 @@ export interface LibRef extends H3Ref {
   id: string;
   /** eindeutiger Name – im Prompt als „<Name>“ oder in der Zeile „Refs: Name, …“ */
   name: string;
-  /** Ordner zum Sortieren („Charaktere“, „Settings“ …), leer = ohne Ordner */
+  /** Ordner-Pfad zum Sortieren („Charaktere“, „Love Island/Charakter/Elsa“ …), leer = ohne Ordner */
   folder: string;
+  /** Pfad beim Ordner-/ZIP-Upload („Love Island/Charakter/Elsa/front.png“) – erkennt schon Hochgeladenes */
+  origin?: string;
   /** Kurze Beschreibung für Claude (was die Referenz zeigt) – steht nur in der Namensliste */
   desc?: string;
   addedAt?: number;

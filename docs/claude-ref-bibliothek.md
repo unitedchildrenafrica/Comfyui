@@ -4,6 +4,7 @@ Damit dein Claude-Chat die Prompts gleich mit den richtigen Referenzen schreibt,
 
 ## So gehst du vor
 
+0. **Referenzen hochladen.** Am schnellsten als ganzer Ordner: **📁 Ganzer Ordner** (oder **🗜 Ordner als ZIP**) – Unterordner wie `Love Island/Charakter/Elsa` werden Ordner in der Bibliothek, der Dateiname wird der Name.
 1. **Referenzen benennen und beschreiben.** In der App: **Video → Referenzen → Bibliothek**, an einer Kachel auf ✎ tippen. Der **Name** ist das, was Claude in den Prompt schreibt (z. B. „Mia Uniform“). Die **Beschreibung für Claude** sagt in einem Halbsatz, was zu sehen ist („blonde Frau, Schuluniform, Ganzkörper von vorne“). Claude sieht deine Bilder nicht – ohne Beschreibung kennt er nur den Namen.
 2. **📋 Anleitung für Claude** antippen (unter der Bibliothek). Kopiert wird die Anleitung unten plus deine aktuelle Namensliste.
 3. Bei Claude einfügen: am besten in einem **Projekt** als Projektanweisung, sonst als erste Nachricht im Chat – zusätzlich zu deinen bisherigen Prompt-Regeln, die bleiben gültig.
@@ -46,7 +47,7 @@ NAMEN
 - Schreib die Namen genau wie in der Liste. Erfinde keine neuen und wandle keine ab: Ein unbekannter Name stoppt den Clip.
 - Du siehst die Dateien nicht. Was eine Referenz zeigt, steht in der Liste hinter dem Gedankenstrich. Fehlt die Beschreibung und der Name reicht dir nicht, frag mich, statt zu raten.
 - Fehlt für eine Szene eine passende Referenz, sag es mir in einem Satz vor dem ersten Clip und schreib den Clip ohne sie.
-- Die Überschriften in der Liste (Charaktere, Settings ...) sind nur Ordner und gehören nicht zum Namen. "(Video)" und "(Audio)" hinter einem Namen gehören auch nicht dazu.
+- Die Überschriften in der Liste (Charaktere, Settings, auch mit Unterordnern wie "Serie / Charakter / Elsa") sind nur Ordner und gehören nicht zum Namen. Sie sagen dir aber, wozu eine Referenz gehört. "(Video)" und "(Audio)" hinter einem Namen gehören auch nicht dazu.
 
 MEHRERE CLIPS
 Schreib die Clips nacheinander in einen Code-Block. Jeder beginnt mit seiner Zeile "Clip <Nummer>", zwischen zwei Clips steht eine Zeile mit ---.
