@@ -89,7 +89,19 @@ echo ">> Modus $MODE (Pod kann: $KIND) | vCPUs $VCPU → Threads $THREADS"
 # bilder inkl. Krea 2 (~17 GB: UNet 12,2 + Text-Encoder 4,9)
 NEED=75; want video && NEED=90; [ "$MODE" = alles ] && NEED=160
 FREE=$(df -BG --output=avail /workspace | tail -1 | tr -dc 0-9)
-if [ "${FREE:-0}" -lt "$NEED" ]; then
+DISK=$(df -BG --output=size /workspace | tail -1 | tr -dc 0-9)
+DISK_FULL=0
+if [ "${DISK:-0}" -lt "$NEED" ]; then
+  # Die Festplatte selbst ist zu klein – das Setup liefe 20 Min und bräche dann mitten im Laden ab
+  echo
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  echo "!! FESTPLATTE ZU KLEIN: Pod hat ${DISK} GB, '$MODE' braucht ca. $NEED GB."
+  echo "!! Bei Vast lässt sich die Disk nachträglich nicht vergrößern:"
+  echo "!! Pod löschen und neu mieten mit mind. $(( NEED + 20 )) GB Disk Space."
+  echo "!! Weiter in 20 s – Strg+C bricht ab."
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  sleep 20
+elif [ "${FREE:-0}" -lt "$NEED" ]; then
   echo "!! Nur ${FREE} GB frei auf /workspace – für '$MODE' ca. $NEED GB nötig (bei schon geladenen Modellen harmlos)"
   sleep 5
 fi
@@ -235,18 +247,42 @@ HFO=(); [ -n "${HF_TOKEN:-}" ] && HFO=("${HFH[@]}")
 
 small() { [ "$(stat -c %s "$1" 2>/dev/null || echo 0)" -lt 1000000 ]; }
 
+# Platte voll: einmal klar sagen, die restlichen Downloads überspringen (statt Dutzende Fehlermeldungen)
+NOSPACE=()
+disk_full() {
+  NOSPACE+=("$1")
+  [ "$DISK_FULL" = 1 ] && return
+  DISK_FULL=1
+  echo
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+  echo "!! FESTPLATTE VOLL bei $1 (Pod: ${DISK} GB, '$MODE' braucht ca. $NEED GB)."
+  echo "!! Die restlichen Modelle werden übersprungen."
+  echo "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+}
+
 # dl <url> <ordner> <datei> [aria2-optionen…] – aria2, bei Ablehnung curl
 dl() {
   local url="$1" dir="$2" name="$3"; shift 3
   local dest="${dir:?}/${name:?}"
   mkdir -p "$dir"
   if [ -s "$dest" ] && [ ! -f "$dest.aria2" ]; then echo ">> skip $name"; return; fi
-  if ! aria2c -x16 -s16 -k1M -c --auto-file-renaming=false --console-log-level=warn --summary-interval=60 \
-      --download-result=hide "$@" -d "$dir" -o "$name" "$url"; then
+  if [ "$DISK_FULL" = 1 ]; then echo "-- übersprungen (Festplatte voll): $name"; NOSPACE+=("$name"); return; fi
+  aria2c -x16 -s16 -k1M -c --auto-file-renaming=false --console-log-level=warn --summary-interval=60 \
+      --download-result=hide "$@" -d "$dir" -o "$name" "$url"
+  local rc=$?
+  if [ $rc = 9 ]; then
+    # aria2 Exit 9 = kein Platz mehr. curl würde nur noch einmal bis zum Anschlag laden.
+    rm -f "${dir:?}/${name:?}" "${dir:?}/${name:?}.aria2"
+    disk_full "$name"; return
+  elif [ $rc != 0 ]; then
     echo "-- aria2 abgelehnt, versuche curl: $name"
     rm -f "${dir:?}/${name:?}" "${dir:?}/${name:?}.aria2"
     local hdr=(); [ $# -gt 0 ] && hdr=(-H "${1#--header=}")
-    curl -sSL --fail --retry 3 "${hdr[@]}" -o "$dest" "$url" || rm -f "${dir:?}/${name:?}"
+    curl -sSL --fail --retry 3 "${hdr[@]}" -o "$dest" "$url"
+    rc=$?
+    [ $rc = 0 ] || rm -f "${dir:?}/${name:?}"
+    # curl Exit 23 = Schreibfehler, praktisch immer: Platte voll
+    if [ $rc = 23 ]; then disk_full "$name"; return; fi
   fi
   # Fehlerseiten (z. B. falscher Token) sind winzig – nicht als Modell behalten
   if [ ! -s "$dest" ] || small "$dest"; then
@@ -261,8 +297,10 @@ civ() { dl "$CV/$1&token=$CIVITAI_TOKEN" "$2" "$3"; }
 civj() {
   local key; key=$(echo "$1" | tr -c 'a-zA-Z0-9' '_')
   if [ -f "$M/.done/$key" ] && [ -f "$(cat "$M/.done/$key")" ]; then echo ">> skip $3"; return; fi
+  if [ "$DISK_FULL" = 1 ]; then echo "-- übersprungen (Festplatte voll): $3"; NOSPACE+=("$3"); return; fi
   mkdir -p "$2"
   local f; f=$(cd "$2" && curl -sL --fail -J -O -w "%{filename_effective}" "$CV/$1&token=$CIVITAI_TOKEN")
+  if [ $? = 23 ]; then [ -n "$f" ] && rm -f "${2:?}/$f"; disk_full "$3"; return; fi
   if [ -n "$f" ] && [ -s "$2/$f" ] && ! small "$2/$f"; then
     echo ">> $3 → $f"; echo "$2/$f" > "$M/.done/$key"
   else
@@ -460,7 +498,10 @@ fi
 
 echo
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)
-if [ ${#FAIL[@]} -gt 0 ]; then
+if [ ${#NOSPACE[@]} -gt 0 ]; then
+  FAIL+=("Festplatte voll")
+  MSG="Setup '$MODE' NICHT fertig: FESTPLATTE VOLL (Pod hat ${DISK} GB, nötig ca. $NEED GB) – ${#NOSPACE[@]} Modelle fehlen: ${NOSPACE[*]}. Nochmal starten hilft nicht. Pod löschen und mit mind. $(( NEED + 20 )) GB Disk neu mieten – oder nur einen Teil laden: setup.sh bilder (ca. 75 GB) bzw. setup.sh video (ca. 90 GB)."
+elif [ ${#FAIL[@]} -gt 0 ]; then
   MSG="Setup '$MODE' fertig MIT PROBLEMEN: ${FAIL[*]} – Skript nochmal starten (setzt fort)"
 else
   MSG="Setup '$MODE' fertig ✓ ($GPU) – https://comfy.comfyusel.uk"
