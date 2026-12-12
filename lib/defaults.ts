@@ -98,9 +98,14 @@ export function defaultImageSettings(generator: ImageGenerator): ImageSettings {
   return base;
 }
 
-/** Singularity v1.3 (pod/setup.sh lädt sie; V2 nur noch auf Wunsch – sie machte Bildfehler) */
+/** Singularity v1.3. pod/setup.sh lädt v1.3 und V2; V2 steht im Verdacht für Kachel-Hintergründe. */
 export const H3_DIT_DEFAULT = "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors";
-/** Singularity V2: Hinweis im Formular, wenn sie gewählt ist */
+export const H3_DIT_V2 = "Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors";
+/** Die beiden Singularity-Fassungen: Schnellwahl im Video-Formular, fehlende per Knopf nachladen */
+export const H3_DIT_VERSIONS = [
+  { label: "v1.3", file: H3_DIT_DEFAULT },
+  { label: "V2", file: H3_DIT_V2 },
+].map((v) => ({ ...v, url: `https://huggingface.co/WarmBloodAban/Minimax-h3_Singularity/resolve/main/${v.file}`, sizeBytes: 20_967_647_456 }));
 export const isSingularityV2 = (name: string) => /singularity.*v2/i.test(name);
 /** Video-VAE aus dem Workflow-Export; die int8-Variante decodiert etwa doppelt so schnell */
 export const H3_VAE_DEFAULT = "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors";

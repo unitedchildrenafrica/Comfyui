@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { buildWorkflow as buildH3 } from "@/lib/builders/h3";
-import { H3_DIT_DEFAULT, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
+import { H3_DIT_DEFAULT, H3_DIT_VERSIONS, defaultH3Settings, h3DitFallback, isSingularityV2 } from "@/lib/defaults";
 import { parseVideoBatch, settingsForItem, splitClipHead } from "@/lib/h3batch";
 import {
   applyLibrary,
@@ -276,6 +276,15 @@ describe("Video-Modelle", () => {
     expect(h3DitFallback(v2, [])).toBeNull(); // Pod nicht erreichbar → nichts ändern
     expect(h3DitFallback(v2, ["anima-base-v1.0.safetensors"])).toBeNull();
     expect(isSingularityV2(v2)).toBe(true);
+    // Schnellwahl: beide Fassungen, Links wie in pod/setup.sh
+    expect(H3_DIT_VERSIONS.map((v) => v.file)).toEqual([H3_DIT_DEFAULT, v2]);
+    const sh = readFileSync(path.join(__dirname, "..", "pod", "setup.sh"), "utf8");
+    const repo = sh.match(/SING_REPO="\$HF(\/[^"]+)"/)![1];
+    for (const v of H3_DIT_VERSIONS) {
+      expect(v.url).toBe(`https://huggingface.co${repo}/${v.file}`);
+      expect(sh).toContain(v.file);
+    }
+    expect(sh).toMatch(/SING="\$\{SINGULARITY_VERSION:-beide\}"/);
     expect(isSingularityV2(H3_DIT_DEFAULT)).toBe(false);
   });
 
