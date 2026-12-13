@@ -358,6 +358,21 @@ const hdBuild = (job: Pick<JobRecord, "hd">) =>
       }
     : {};
 
+/** node_errors aus /prompt in einem Satz: „Node 9700 (Klasse): Meldung – Feld = Wert“ (höchstens zwei Nodes) */
+function nodeErrorText(errors?: Record<string, unknown>): string {
+  return Object.entries(errors ?? {})
+    .slice(0, 2)
+    .map(([id, raw]) => {
+      const e = raw as { class_type?: string; errors?: { message?: string; details?: string; extra_info?: { input_name?: string; received_value?: unknown } }[] };
+      const first = e.errors?.[0];
+      const what = first
+        ? `${first.message ?? ""}${first.extra_info?.input_name ? ` – ${first.extra_info.input_name}` : ""}${first.extra_info?.received_value !== undefined ? ` = ${JSON.stringify(first.extra_info.received_value)}` : first.details ? ` – ${first.details}` : ""}`
+        : "";
+      return `Node ${id}${e.class_type ? ` (${e.class_type})` : ""}${what ? `: ${what}` : ""}`;
+    })
+    .join("; ");
+}
+
 export interface HdResult extends SubmitResult {
   skipped: { name: string; reason: string }[];
   podId?: string;
@@ -443,13 +458,21 @@ async function submitHdJobsHere(jobs: Record<string, JobRecord | undefined>, ids
     } catch (err) {
       // Pod gar nicht erreichbar: nicht für jeden Clip einzeln scheitern
       if (err instanceof ComfyUnavailableError && !result.promptIds.length) throw err;
+      const nodeErrors = err instanceof ComfyPromptError ? err.details.node_errors : undefined;
+      const detail = nodeErrorText(nodeErrors);
       result.failed.push({
         name: job.label,
-        error: err instanceof Error ? err.message : String(err),
-        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
+        // „Prompt outputs failed validation“ allein sagt nichts – Node und Wert dazu
+        error: `${err instanceof Error ? err.message : String(err)}${detail ? ` (${detail})` : ""}`,
+        node_errors: nodeErrors,
       });
     }
   }
+  // Im Server-Log nachvollziehbar (journalctl -u pod-frontend): was wohin ging und was abgelehnt wurde
+  console.log(
+    `[hd] ${method} ${shortSide}p → ${podHere() ?? "lokal"}: ${result.promptIds.length} eingereiht, ${result.failed.length} abgelehnt, ${result.skipped.length} ausgelassen` +
+      (result.failed.length ? ` – z. B. ${result.failed[0].name}: ${result.failed[0].error}` : ""),
+  );
   if (result.promptIds.length > 1) {
     await saveBatch({ id: batchId, generator: "h3", promptIds: result.promptIds, total: result.promptIds.length, createdAt: Date.now() });
   }

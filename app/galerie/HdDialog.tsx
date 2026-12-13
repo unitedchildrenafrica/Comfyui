@@ -71,7 +71,9 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
     return [...m];
   }, [todo]);
   const noPod = !!plan?.server && !plan.pods.length;
-  const blocked = method === "upscale" && upscale === null;
+  // Pod hat auf die Nachfrage nicht geantwortet (ComfyUI startet dort noch, Setup läuft, Tunnel weg)
+  const silent = !!plan && upscale === undefined && (plan.server ? !!target : true);
+  const blocked = silent || (method === "upscale" && upscale === null);
 
   async function loadUpscaler() {
     if (!plan) return;
@@ -106,6 +108,11 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
     setError(null);
     try {
       const r = await api<HdDone>("/api/hd", { method: "POST", json: { promptIds, shortSide, method, ...(pod ? { podId: pod } : {}) } });
+      // Gar nichts eingereiht: Dialog offen lassen und den Grund zeigen, statt ihn in einer Meldung zu verstecken
+      if (!r.promptIds.length && r.failed.length) {
+        const reasons = [...new Set(r.failed.map((f) => f.error))];
+        return setError(`Kein Clip wurde eingereiht (${r.failed.length} abgelehnt): ${reasons.slice(0, 3).join(" · ")}`);
+      }
       onDone(r);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -195,6 +202,15 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
               </div>
             )}
             {noPod && <WarnBox>Kein Video-Pod verbunden – erst einen Pod starten.</WarnBox>}
+            {silent && (
+              <WarnBox>
+                {target ? `${podName(target)} antwortet` : "ComfyUI antwortet"} gerade nicht – läuft dort das Setup noch, startet ComfyUI erst oder ist der Tunnel weg? Gleich noch einmal versuchen
+                {plan.pods.length > 1 ? " oder einen anderen Pod wählen" : ""}.{" "}
+                <button type="button" className="underline" onClick={() => load()}>
+                  Erneut prüfen
+                </button>
+              </WarnBox>
+            )}
 
             {method === "upscale" && upscale === null && (
               <WarnBox>Auf diesem Pod fehlt die Hochskalier-Node (ComfyUI-DaSiWa-Nodes zu alt). Dort das Setup noch einmal laufen lassen – oder „Neu in voller Auflösung“ wählen.</WarnBox>
