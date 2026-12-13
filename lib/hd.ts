@@ -137,9 +137,12 @@ export interface HdPod {
  * Pods, die Videos rechnen können, und der Vorschlag: ein Video-Pod, der NICHT die normalen Videos
  * macht (am liebsten einer ohne Aufgabe), sonst der Video-Pod selbst.
  */
-export function hdPods(online: PodInfo[], roles: { bild: string | null; video: string | null }): { pods: HdPod[]; preferred: string | null } {
-  const able = online.filter((p) => p.kind !== "bilder" || p.pin === "video").sort((a, b) => a.registeredAt - b.registeredAt || a.id.localeCompare(b.id));
+export function hdPods(online: PodInfo[], roles: { bild: string | null; video: string | null }): { pods: HdPod[]; preferred: string | null; imageOnly: { id: string; gpu?: string }[] } {
+  const can = (p: PodInfo) => p.kind !== "bilder" || p.pin === "video";
+  const able = online.filter(can).sort((a, b) => a.registeredAt - b.registeredAt || a.id.localeCompare(b.id));
+  // verbunden, aber als Bilder-Pod aufgesetzt – der Dialog nennt sie, damit klar ist, warum sie fehlen
+  const imageOnly = online.filter((p) => !can(p)).map((p) => ({ id: p.id, ...(p.gpu ? { gpu: p.gpu } : {}) }));
   const pods = able.map((p) => ({ id: p.id, ...(p.gpu ? { gpu: p.gpu } : {}), role: p.id === roles.video ? ("video" as const) : p.id === roles.bild ? ("bild" as const) : null }));
   const preferred = pods.find((p) => p.role === null) ?? pods.find((p) => p.role === "bild") ?? pods[0] ?? null;
-  return { pods, preferred: preferred?.id ?? null };
+  return { pods, preferred: preferred?.id ?? null, imageOnly };
 }

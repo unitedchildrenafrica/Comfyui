@@ -12,6 +12,8 @@ interface Plan {
   server: boolean;
   pods: (HdPod & { waiting: number; upscale: Upscale })[];
   preferred: string | null;
+  /** verbunden, aber nur für Bilder aufgesetzt */
+  imageOnly?: { id: string; gpu?: string }[];
   upscale?: Upscale;
   upscaler: { filename: string; url: string; sizeBytes: number };
 }
@@ -79,6 +81,9 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
         method: "POST",
         json: { items: [{ url: plan.upscaler.url, type: "latent_upscaler", filename: plan.upscaler.filename, sizeBytes: plan.upscaler.sizeBytes, title: "H3 Latent-Upscaler" }] },
       });
+      // Pod mit älterem App-Stand kennt den Ordner noch nicht
+      if (r.errors?.some((e) => /Unbekannter Typ/.test(e)))
+        return setLoadMsg("Die App auf diesem Pod ist älter als diese Funktion. Im Pod-Terminal „bash /workspace/start-frontend.sh“ ausführen (aktualisiert die App; laufende Jobs laufen weiter, der Pod ist dabei etwa eine Minute nicht erreichbar), dann hier noch einmal tippen.");
       if (r.errors?.length) return setLoadMsg(`Laden fehlgeschlagen: ${r.errors.join(" · ")}`);
       // ComfyUI sieht die Datei, sobald sie fertig ist – bis dahin alle 6 s nachsehen (höchstens 3 min)
       let tries = 0;
@@ -180,7 +185,13 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
                     {plan.pods[0].waiting ? ` · ${plan.pods[0].waiting} in der Warteschlange` : ""}
                   </p>
                 )}
-                {plan.pods.length === 1 && <p className="text-xs text-muted">Es ist nur ein Video-Pod verbunden – die HD-Jobs stellen sich hinter seine laufenden Clips. Mit einem zweiten Video-Pod laufen sie nebenher.</p>}
+                {plan.pods.length === 1 && (
+                  <p className="text-xs text-muted">
+                    {plan.imageOnly?.length
+                      ? `${plan.imageOnly.map(podName).join(", ")} ist als reiner Bilder-Pod angemeldet und kann keine Videos – die HD-Jobs stellen sich hier hinter die laufenden Clips. Für HD nebenher den zweiten Pod mit Setup „alles“ oder „video“ aufsetzen.`
+                      : "Beim Server ist gerade nur dieser eine Pod angemeldet – die HD-Jobs stellen sich hinter seine laufenden Clips. Ein zweiter Pod erscheint hier, sobald er unter Setup → Pods auftaucht."}
+                  </p>
+                )}
               </div>
             )}
             {noPod && <WarnBox>Kein Video-Pod verbunden – erst einen Pod starten.</WarnBox>}

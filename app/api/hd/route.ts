@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     const shortSide = cleanHdShort(body.shortSide);
     const jobs = await getJobs(ids);
     const server = serverMode();
-    const { pods, preferred } = server ? hdPods(getOnlinePods(), podRoles()) : { pods: [], preferred: null };
+    const { pods, preferred, imageOnly } = server ? hdPods(getOnlinePods(), podRoles()) : { pods: [], preferred: null, imageOnly: [] };
 
     if (body.dryRun) {
       // Wartende Jobs je Pod, damit man sieht, wo Platz ist
@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
         server,
         pods: await Promise.all(pods.map(async (p) => ({ ...p, waiting: waiting[p.id] ?? 0, upscale: await upscaleOf(p.id) }))),
         preferred,
+        imageOnly,
         // Pod-Modus: das eine ComfyUI
         ...(server ? {} : { upscale: await upscaleOf(null) }),
         upscaler: HD_UPSCALER,

@@ -122,13 +122,13 @@ describe("In HD neu erstellen", () => {
     const b = pod("b", "video", 2);
     const img = pod("img", "bilder", 3);
     // zwei Video-Pods: der erste macht die Videos (und Bilder), der zweite ist frei
-    expect(hdPods([a, b], { video: "a", bild: "a" })).toEqual({ pods: [{ id: "a", role: "video" }, { id: "b", role: null }], preferred: "b" });
+    expect(hdPods([a, b], { video: "a", bild: "a" })).toEqual({ pods: [{ id: "a", role: "video" }, { id: "b", role: null }], preferred: "b", imageOnly: [] });
     // Bilder-Pod kann keine Videos
-    expect(hdPods([a, img], { video: "a", bild: "img" })).toEqual({ pods: [{ id: "a", role: "video" }], preferred: "a" });
+    expect(hdPods([a, img], { video: "a", bild: "img" })).toEqual({ pods: [{ id: "a", role: "video" }], preferred: "a", imageOnly: [{ id: "img" }] });
     // „alles“-Pod macht Bilder → lieber der als der Video-Pod
     const all = pod("all", "alles", 2);
     expect(hdPods([a, all], { video: "a", bild: "all" }).preferred).toBe("all");
-    expect(hdPods([], { video: null, bild: null })).toEqual({ pods: [], preferred: null });
+    expect(hdPods([], { video: null, bild: null })).toEqual({ pods: [], preferred: null, imageOnly: [] });
   });
 
   it("HD-Ordner und Job-Ordner", () => {
