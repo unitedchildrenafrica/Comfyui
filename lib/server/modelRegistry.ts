@@ -24,6 +24,7 @@ const FILE = () => config.dataPath("model-links.json");
 
 const HF_KREA = "https://huggingface.co/Comfy-Org/Krea-2/resolve/main";
 const CIVITAI = "https://civitai.red/api/download/models";
+const HF_SING_LORA = "https://huggingface.co/TenStrip/Minimax-h3_Singularity-Lora/resolve/main";
 
 /**
  * Immer bekannte Links (Krea 2), damit die Dateien auf jedem frischen Pod per Tipp nachladbar sind.
@@ -36,6 +37,9 @@ export const BUILTIN_MODEL_LINKS: ModelLink[] = ([
   { filename: "qwen_image_vae.safetensors", type: "vae", url: `${HF_KREA}/vae/qwen_image_vae.safetensors`, title: "Qwen-Image-VAE (Krea 2, Anima)", savedAt: 0 },
   { filename: "krea2_nsfw_v2.safetensors", type: "lora", url: `${CIVITAI}/3065362`, title: "Krea 2 NSFW v2", savedAt: 0 },
   { filename: "krea2_turbo_nsfw.safetensors", type: "lora", url: `${CIVITAI}/3081369`, title: "Krea 2 Turbo NSFW", savedAt: 0 },
+  // TenStrips Singularity-Extrakt (Licht/Look von Singularity auf anderen H3-Modellen) – per Hand geladen, darum hier der Link
+  { filename: "Minimax-h3_Singularity_64-fro95_lora.safetensors", type: "lora", url: `${HF_SING_LORA}/Minimax-h3_Singularity_64-fro95_lora.safetensors`, title: "Singularity-LoRA (H3, Rang 64)", savedAt: 0 },
+  { filename: "Minimax-h3_Singularity_128spect-fro95_lora.safetensors", type: "lora", url: `${HF_SING_LORA}/Minimax-h3_Singularity_128spect-fro95_lora.safetensors`, title: "Singularity-LoRA (H3, Rang 128)", savedAt: 0 },
   // LoRAs, die pod/setup.sh lädt – damit alle LoRA-Links an einer Stelle stehen
   ...SETUP_LORA_LINKS.map((l) => ({ ...l, type: "lora" as const, title: "aus dem Pod-Setup", savedAt: 0 })),
 ] as ModelLink[]).map((l) => ({ ...l, builtin: true }));

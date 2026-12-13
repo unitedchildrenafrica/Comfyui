@@ -389,6 +389,19 @@ export async function hdUpscaleHere(): Promise<{ models: string[]; pick: string 
   return { models, pick: pickUpscaleModel(models) };
 }
 
+/** Modelle, die den Clips auf dem Pod im aktuellen Kontext fehlen – mit der Zahl der betroffenen Clips */
+export async function hdMissingHere(clips: JobRecord[]): Promise<{ name: string; type: string; clips: number }[]> {
+  const lists = await videoListsHere();
+  const count = new Map<string, { name: string; type: string; clips: number }>();
+  for (const job of clips) {
+    for (const m of remapJobModels(job as JobRecord & { settings: H3Settings }, lists).missing) {
+      const k = `${m.type}|${m.name}`;
+      count.set(k, { name: m.name, type: m.type, clips: (count.get(k)?.clips ?? 0) + 1 });
+    }
+  }
+  return [...count.values()];
+}
+
 /**
  * „In HD neu erstellen“: gewählte H3-Clips mit gleichem Seed und gleichen Einstellungen noch einmal
  * einreihen – auf dem gewählten Pod (Server-Modus), Ausgabe nach „hd/…“. "upscale": gleiche Auflösung

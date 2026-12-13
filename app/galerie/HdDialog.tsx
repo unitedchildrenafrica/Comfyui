@@ -6,15 +6,18 @@ import { api } from "@/lib/client";
 import { HD_PRESETS, HD_SHORT_DEFAULT, type HdClip, type HdMethod, type HdPod } from "@/lib/hd";
 
 type Upscale = { models: string[]; pick: string } | null | undefined;
+/** Modell, das Clips benutzen und das dem Pod fehlt (url = gemerkter Download-Link) */
+type Missing = { name: string; type: string; clips: number; url?: string; filename?: string };
 interface Plan {
   shortSide: number;
   clips: HdClip[];
   server: boolean;
-  pods: (HdPod & { waiting: number; upscale: Upscale })[];
+  pods: (HdPod & { waiting: number; upscale: Upscale; missing?: Missing[] })[];
   preferred: string | null;
   /** verbunden, aber nur für Bilder aufgesetzt */
   imageOnly?: { id: string; gpu?: string }[];
   upscale?: Upscale;
+  missing?: Missing[];
   upscaler: { filename: string; url: string; sizeBytes: number };
 }
 export interface HdDone {
@@ -38,6 +41,8 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadMsg, setLoadMsg] = useState<string | null>(null);
+  const [modelMsg, setModelMsg] = useState<string | null>(null);
+  const modelPoll = useRef<ReturnType<typeof setInterval> | null>(null);
   const poll = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
@@ -55,11 +60,18 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
   useEffect(() => {
     load();
   }, [load]);
-  useEffect(() => () => void (poll.current && clearInterval(poll.current)), []);
+  useEffect(
+    () => () => {
+      poll.current && clearInterval(poll.current);
+      modelPoll.current && clearInterval(modelPoll.current);
+    },
+    [],
+  );
 
   const target = plan?.pods.find((p) => p.id === pod) ?? null;
   // undefined = Pod hat nicht geantwortet, null = Node fehlt
   const upscale: Upscale = plan ? (plan.server ? target?.upscale : plan.upscale) : undefined;
+  const missing: Missing[] = (plan ? (plan.server ? target?.missing : plan.missing) : undefined) ?? [];
   const todo = useMemo(() => (plan?.clips ?? []).filter((c) => !c.skip), [plan]);
   const skipped = (plan?.clips ?? []).filter((c) => c.skip);
   const groups = useMemo(() => {
@@ -74,6 +86,29 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
   // Pod hat auf die Nachfrage nicht geantwortet (ComfyUI startet dort noch, Setup läuft, Tunnel weg)
   const silent = !!plan && upscale === undefined && (plan.server ? !!target : true);
   const blocked = silent || (method === "upscale" && upscale === null);
+
+  // Fehlende Modelle mit gemerktem Link auf den gewählten Pod laden, danach nachsehen, bis sie da sind
+  async function loadMissing() {
+    const items = missing.filter((m) => m.url).map((m) => ({ url: m.url!, type: m.type, filename: m.filename ?? m.name.split(/[\\/]/).pop()!, title: m.name, ...(m.type === "lora" ? { use: "video" } : {}) }));
+    if (!items.length) return;
+    setModelMsg("Wird geladen …");
+    try {
+      const r = await api<{ errors?: string[] }>(`/api/models/downloads${pod ? `?pod=${encodeURIComponent(pod)}` : ""}`, { method: "POST", json: { items } });
+      if (r.errors?.length) return setModelMsg(`Laden fehlgeschlagen: ${r.errors.join(" · ")}`);
+      let tries = 0;
+      modelPoll.current && clearInterval(modelPoll.current);
+      modelPoll.current = setInterval(async () => {
+        const p = await load();
+        const left = (p?.server ? p.pods.find((x) => x.id === pod)?.missing : p?.missing) ?? [];
+        if (!left.length || ++tries > 100) {
+          modelPoll.current && clearInterval(modelPoll.current);
+          setModelMsg(left.length ? "Noch nicht da – Fortschritt unter Setup → Modelle laden." : null);
+        }
+      }, 6000);
+    } catch (err) {
+      setModelMsg(`Laden fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
 
   async function loadUpscaler() {
     if (!plan) return;
@@ -202,6 +237,22 @@ export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; 
               </div>
             )}
             {noPod && <WarnBox>Kein Video-Pod verbunden – erst einen Pod starten.</WarnBox>}
+            {missing.length > 0 && (
+              <WarnBox>
+                Auf diesem Pod {missing.length === 1 ? "fehlt ein Modell, das" : `fehlen ${missing.length} Modelle, die`} die gewählten Clips benutzen – betroffene Clips würden abgelehnt:
+                {missing.map((m) => (
+                  <span key={m.name} className="block pt-1">
+                    {m.name} ({m.clips} {m.clips === 1 ? "Clip" : "Clips"}){m.url ? "" : " – kein Download-Link gemerkt, unter Setup → Modelle laden"}
+                  </span>
+                ))}
+                {missing.some((m) => m.url) && (
+                  <button type="button" className="mt-1 block underline" onClick={loadMissing} disabled={modelMsg === "Wird geladen …"}>
+                    Auf diesen Pod laden
+                  </button>
+                )}
+                {modelMsg && <span className="block pt-1">{modelMsg}</span>}
+              </WarnBox>
+            )}
             {silent && (
               <WarnBox>
                 {target ? `${podName(target)} antwortet` : "ComfyUI antwortet"} gerade nicht – läuft dort das Setup noch, startet ComfyUI erst oder ist der Tunnel weg? Gleich noch einmal versuchen

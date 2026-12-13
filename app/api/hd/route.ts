@@ -4,7 +4,9 @@ import { getQueue } from "@/lib/server/history";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { getOnlinePods, getPod, podOnline, podRoles, serverMode, withPod } from "@/lib/server/podLink";
 import { getJobs } from "@/lib/server/store";
-import { hdUpscaleHere, submitHdJobs } from "@/lib/server/submit";
+import { findLink, getModelLinks } from "@/lib/server/modelRegistry";
+import { hdMissingHere, hdUpscaleHere, submitHdJobs } from "@/lib/server/submit";
+import type { JobRecord } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -36,15 +38,26 @@ export async function POST(req: NextRequest) {
         } catch {}
       }
       const upscaleOf = (id: string | null) => (id === null ? hdUpscaleHere() : withPod(id, hdUpscaleHere)).catch(() => undefined);
+      const clips = hdPlan(ids, jobs, shortSide);
+      // Modelle (z. B. ein LoRA), die den Clips auf dem Ziel-Pod fehlen – mit Link, falls einer gemerkt ist
+      const todo = clips.filter((c) => !c.skip).map((c) => jobs[c.promptId]).filter((j): j is JobRecord => !!j);
+      const links = await getModelLinks();
+      const missingOf = async (id: string | null) => {
+        const list = await (id === null ? hdMissingHere(todo) : withPod(id, () => hdMissingHere(todo))).catch(() => undefined);
+        return list?.map((m) => {
+          const link = findLink(links, m.name);
+          return { ...m, ...(link ? { url: link.url, filename: link.filename } : {}) };
+        });
+      };
       return Response.json({
         shortSide,
-        clips: hdPlan(ids, jobs, shortSide),
+        clips,
         server,
-        pods: await Promise.all(pods.map(async (p) => ({ ...p, waiting: waiting[p.id] ?? 0, upscale: await upscaleOf(p.id) }))),
+        pods: await Promise.all(pods.map(async (p) => ({ ...p, waiting: waiting[p.id] ?? 0, upscale: await upscaleOf(p.id), missing: await missingOf(p.id) }))),
         preferred,
         imageOnly,
         // Pod-Modus: das eine ComfyUI
-        ...(server ? {} : { upscale: await upscaleOf(null) }),
+        ...(server ? {} : { upscale: await upscaleOf(null), missing: await missingOf(null) }),
         upscaler: HD_UPSCALER,
       });
     }
