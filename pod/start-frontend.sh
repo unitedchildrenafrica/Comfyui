@@ -132,6 +132,14 @@ log "Lade Release von ${GH_REPO} …"
 if ! download_release && ! { log "Nochmal über IPv4 …"; download_release -4; }; then
   [ -f "$APP_DIR/server.js" ] && log "Nutze vorhandene Version in $APP_DIR" || exit 1
 fi
+# Das Release bringt dieses Skript mit: für den NÄCHSTEN Lauf übernehmen (neue Datei per mv –
+# der laufende Lauf liest seine alte weiter). So kommen Korrekturen auch ohne setup.sh auf den Pod.
+SELF=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || true)
+if [ -n "$SELF" ] && [ -f "$APP_DIR/start-frontend.sh" ] && bash -n "$APP_DIR/start-frontend.sh" 2>/dev/null && ! cmp -s "$APP_DIR/start-frontend.sh" "$SELF"; then
+  if cp "$APP_DIR/start-frontend.sh" "$SELF.new" 2>/dev/null && chmod +x "$SELF.new" && mv "$SELF.new" "$SELF"; then
+    log "start-frontend.sh aktualisiert (gilt ab dem nächsten Start)"
+  fi
+fi
 
 # --- Session-Secret dauerhaft machen (Login überlebt Neustarts) -------------------
 if [ -z "${SESSION_SECRET:-}" ]; then
@@ -142,15 +150,31 @@ if [ -z "${SESSION_SECRET:-}" ]; then
   SESSION_SECRET=$(cat "$DATA_DIR/.session_secret")
 fi
 
-# Alten Prozess beenden (idempotent)
+# Alten Prozess beenden (idempotent). In der pid-Datei steht neben der Nummer die Startzeit des
+# Prozesses: Nach einem Stopp/Start des Pods bleibt $RUN_DIR liegen, die Nummern werden aber neu
+# vergeben – ohne den Abgleich traf „kill“ dann einen fremden Prozess (z. B. das gerade gestartete ComfyUI).
+proc_start() { sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{print $20}'; }
+save_pid() { echo "$2 $(proc_start "$2")" > "$RUN_DIR/$1.pid"; }
 stop_pid() {
   local f="$RUN_DIR/$1.pid"
   if [ -f "$f" ]; then
-    local pid kids; pid=$(cat "$f")
-    # Erst die Neustart-Schleife beenden, dann ihre Kinder (sonst startet sie neu)
-    kids=$(pgrep -P "$pid" 2>/dev/null || true)
-    kill "$pid" 2>/dev/null || true
-    [ -n "$kids" ] && kill $kids 2>/dev/null || true
+    local pid started kids ours=0
+    read -r pid started < "$f" || true
+    if [ -n "${pid:-}" ] && [ -d "/proc/$pid" ]; then
+      if [ -n "${started:-}" ]; then
+        [ "$(proc_start "$pid")" = "$started" ] && ours=1
+      # Datei von einer älteren Skript-Version (nur die Nummer): wenigstens prüfen, dass es eine
+      # Schleife dieses Skripts ist und nicht dieser Lauf selbst
+      elif [ "$pid" != "$$" ] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q "start-frontend"; then
+        ours=1
+      fi
+    fi
+    if [ "$ours" = 1 ]; then
+      # Erst die Neustart-Schleife beenden, dann ihre Kinder (sonst startet sie neu)
+      kids=$(pgrep -P "$pid" 2>/dev/null || true)
+      kill "$pid" 2>/dev/null || true
+      [ -n "$kids" ] && kill $kids 2>/dev/null || true
+    fi
     rm -f "$f"
   fi
 }
@@ -170,7 +194,7 @@ log "Starte App auf 127.0.0.1:$PORT …"
     sleep 3
   done
 ) </dev/null >/dev/null 2>&1 &
-echo $! > "$RUN_DIR/frontend.pid"
+save_pid frontend $!
 disown || true
 
 # --- Auto-Löschen: nach IDLE_DELETE_HOURS (Standard 3) ohne Job löscht sich der Vast-Pod ---
@@ -180,7 +204,7 @@ if [ -f "$APP_DIR/idle-watch.mjs" ]; then
     export COMFY_URL APP_URL="http://127.0.0.1:$PORT" IDLE_STATE_FILE="$RUN_DIR/idle.json" POD_ID="${POD_ID:-$(hostname 2>/dev/null)}"
     exec node "$APP_DIR/idle-watch.mjs" >> "$LOG_DIR/idle-watch.log" 2>&1
   ) </dev/null >/dev/null 2>&1 &
-  echo $! > "$RUN_DIR/idle-watch.pid"
+  save_pid idle-watch $!
   disown || true
   log "Auto-Löschen-Wächter läuft (Log: $LOG_DIR/idle-watch.log, IDLE_DELETE_HOURS=${IDLE_DELETE_HOURS:-3})"
 fi
@@ -209,7 +233,7 @@ if [ "$AGENT" = 1 ]; then
       sleep 3
     done
   ) </dev/null >/dev/null 2>&1 &
-  echo $! > "$RUN_DIR/gateway.pid"
+  save_pid gateway $!
 
   stop_pid tunnel
   pkill -f "cloudflared tunnel" 2>/dev/null || true
@@ -292,7 +316,7 @@ if [ "$AGENT" = 1 ]; then
       sleep "$wait_s"
     done
   ) </dev/null >/dev/null 2>&1 &
-  echo $! > "$RUN_DIR/tunnel.pid"
+  save_pid tunnel $!
 
   # Lebenszeichen: alle 60 s anmelden (bis zur ersten Anmeldung alle 5 s). Bei Quick Tunnels
   # wird jedes Mal die aktuelle Adresse aus dem Log genommen – auch nach einem Tunnel-Neustart.
@@ -396,7 +420,7 @@ if [ "$AGENT" = 1 ]; then
       [ "$ok" = 1 ] && sleep 60 || sleep 5
     done
   ) </dev/null >/dev/null 2>&1 &
-  echo $! > "$RUN_DIR/heartbeat.pid"
+  save_pid heartbeat $!
 
   CONNECTED=0
   for _ in $(seq 1 36); do
@@ -437,12 +461,12 @@ pkill -f "cloudflared tunnel" 2>/dev/null || true
 if [ -n "${CF_TUNNEL_TOKEN:-}" ]; then
   log "Starte festen Tunnel → $PUBLIC_URL"
   nohup cloudflared tunnel --no-autoupdate run --token "$CF_TUNNEL_TOKEN" >> "$LOG_DIR/tunnel.log" 2>&1 &
-  echo $! > "$RUN_DIR/tunnel.pid"
+  save_pid tunnel $!
   URL="$PUBLIC_URL"
 else
   log "Kein CF_TUNNEL_TOKEN – starte Quick Tunnel …"
   nohup cloudflared tunnel --no-autoupdate --url "http://127.0.0.1:$PORT" >> "$LOG_DIR/tunnel.log" 2>&1 &
-  echo $! > "$RUN_DIR/tunnel.pid"
+  save_pid tunnel $!
   URL=""
   for i in $(seq 1 60); do
     URL=$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' "$LOG_DIR/tunnel.log" | head -1 || true)

@@ -86,7 +86,7 @@ Platzbedarf (grob, wird vor dem Laden geprüft): `bilder` 75 GB, `video` 97 GB, 
 
 **SageAttention (optional):** schnellere Attention, vor allem bei Videos – rechnet intern mit etwas weniger Genauigkeit, Unterschiede sind meist kaum sichtbar. Wird bei jedem Setup installiert (Version 1, läuft auf 4090/5090 ohne Kompilieren), aber nur mit `sage` eingeschaltet: `bash /workspace/start_comfy.sh bild sage` (wieder aus: `… bild nosage`). Mit `SAGE=1 bash /workspace/setup.sh …` ist es von Anfang an an.
 
-Nach einem Pod-Neustart reicht: `bash /workspace/start_comfy.sh` und `bash /workspace/start-frontend.sh` (löst sich selbst vom Terminal, läuft also weiter, wenn das Terminal zugeht).
+Nach einem Pod-Neustart reicht: `bash /workspace/start_comfy.sh` und `bash /workspace/start-frontend.sh` (löst sich selbst vom Terminal, läuft also weiter, wenn das Terminal zugeht). Das Start-Skript steckt auch im Release und ersetzt sich bei jedem Lauf für den nächsten Start selbst. Es beendet alte Hintergrund-Prozesse nur, wenn Nummer **und** Startzeit passen – nach einem Stopp/Start des Pods wurden die Nummern neu vergeben, und eine ältere Fassung konnte so das frisch gestartete ComfyUI beenden (Abhilfe dort: `bash /workspace/start_comfy.sh` noch einmal).
 
 `pod/start-frontend.sh` installiert bei Bedarf Node 22 und cloudflared, lädt das neueste Release nach `/opt/pod-frontend`, startet die App mit Neustart-Schleife auf `127.0.0.1:3000` und dann den Tunnel. Logs: `/workspace/logs/start-frontend.log`, `frontend.log`, `tunnel.log`, ComfyUI: `/workspace/comfy.log`.
 
