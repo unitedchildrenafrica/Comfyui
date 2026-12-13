@@ -12,9 +12,14 @@ import { type PodsResponse, type PodView, podName } from "../einstellungen/PodCa
 
 const POD_KEY = "pf.queue.pod";
 
-/** „🖼️ Bilder“ / „🎬 Videos“ – bei mehreren Pods als Name im Umschalter */
+/**
+ * „🖼️ Bilder“ / „🎬 Videos“ – bei mehreren Pods als Name im Umschalter. Der zweite Pod bekommt auch die
+ * Jobs aus „In HD neu erstellen“ (lib/hd.ts), wenn er Videos kann – das steht dann dabei.
+ */
 function podLabel(p: PodView) {
-  if (p.roles.length === 1) return p.roles[0] === "bild" ? "🖼️ Bilder" : "🎬 Videos";
+  const hd = p.kind !== "bilder" || p.pin === "video";
+  if (p.roles.length === 1) return p.roles[0] === "video" ? "🎬 Videos" : hd ? "🖼️ Bilder + HD" : "🖼️ Bilder";
+  if (!p.roles.length && hd) return "✨ HD";
   return podName(p);
 }
 const podIcon = (p: PodView | undefined) => (!p || p.roles.length !== 1 ? "" : p.roles[0] === "bild" ? "🖼️ " : "🎬 ");
