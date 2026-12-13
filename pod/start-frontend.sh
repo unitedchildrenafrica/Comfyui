@@ -244,11 +244,11 @@ if [ "$AGENT" = 1 ]; then
     out=${out%$'\n'*}; out=${out#ok}; out=${out# }
     echo "${out:-?}"
   }
-  # Ersten freien Platz ausgeben ($1 = Platz, der übersprungen wird), sonst „quick“
+  # Ersten freien Platz ausgeben ($@ = Plätze, die übersprungen werden), sonst „quick“
   pick_slot() {
-    local i h
+    local i h s
     for i in "${SLOT_ORDER[@]}"; do
-      [ "$i" = "${1:-}" ] && continue
+      for s in "$@"; do [ "$i" = "$s" ] && continue 2; done
       h=$(holder "${SLOT_URLS[$i]}")
       if [ -z "$h" ] || [ "$h" = "$POD_ID" ]; then echo "$i"; return 0; fi
     done
@@ -321,6 +321,9 @@ if [ "$AGENT" = 1 ]; then
     set +e +o pipefail
     ok=0
     bad=0
+    # Feste Adressen, die hier gar nicht zustande kommen (Neustarts ohne Erfolg) – werden nicht noch einmal probiert
+    dead=0
+    DEAD_SLOTS=()
     # Eigene Adresse von außen prüfen (DNS über Cloudflare, damit ein frisch vergebener
     # Name nicht am lokalen DNS-Cache scheitert). Nur erreichbare Adressen werden gemeldet.
     reachable() {
@@ -339,7 +342,20 @@ if [ "$AGENT" = 1 ]; then
         echo " $(date '+%H:%M:%S') $url ist von außen nicht erreichbar ($bad×)" >> "$LOG_DIR/heartbeat.log"
         # Neue Adresse: ~90 s Zeit geben, danach (bzw. nach 3 Fehlschlägen im Betrieb) Tunnel neu starten
         if { [ "$ok" = 0 ] && [ "$bad" -ge 18 ]; } || { [ "$ok" = 1 ] && [ "$bad" -ge 3 ]; }; then
-          echo " $(date '+%H:%M:%S') starte Tunnel neu …" >> "$LOG_DIR/heartbeat.log"
+          [ "$ok" = 0 ] && dead=$((dead + 1))
+          if [ "$slot" != quick ] && [ "$dead" -ge 2 ]; then
+            # Feste Adresse kommt auch nach einem Neustart nicht zustande (im Cloudflare-Dashboard fehlt die
+            # Route auf http://localhost:$GATEWAY_PORT, falscher Token, DNS …): nicht ewig weiterprobieren,
+            # sondern den nächsten Platz bzw. die Zufalls-Adresse nehmen – der Pod soll sich anmelden können.
+            DEAD_SLOTS+=("$slot")
+            new=$(pick_slot ${DEAD_SLOTS[@]+"${DEAD_SLOTS[@]}"})
+            if [ "$new" = quick ]; then where="eine Zufalls-Adresse"; else where="${SLOT_URLS[$new]}"; fi
+            echo " $(date '+%H:%M:%S') $url kommt nicht zustande (Tunnel und Route im Cloudflare-Dashboard prüfen, Log: $LOG_DIR/tunnel.log) – wechsle auf $where" >> "$LOG_DIR/heartbeat.log"
+            echo "$new" > "$SLOT_FILE"
+            dead=0
+          else
+            echo " $(date '+%H:%M:%S') starte Tunnel neu …" >> "$LOG_DIR/heartbeat.log"
+          fi
           pkill -f "cloudflared tunnel --no-autoupdate --protocol" 2>/dev/null
           bad=0
           ok=0
@@ -362,9 +378,10 @@ if [ "$AGENT" = 1 ]; then
           cat "$RUN_DIR/register.out" >> "$LOG_DIR/heartbeat.log" 2>/dev/null
           echo " $(date '+%H:%M:%S') $url" >> "$LOG_DIR/heartbeat.log"
           ok=1
+          dead=0
         elif [ "$code" = 409 ] && [ "$slot" != quick ]; then
           # Zwei Pods auf derselben festen Adresse: der Server lässt nur den ersten zu → nächsten Platz nehmen
-          new=$(pick_slot "$slot")
+          new=$(pick_slot "$slot" ${DEAD_SLOTS[@]+"${DEAD_SLOTS[@]}"})
           if [ "$new" = quick ]; then where="eine Zufalls-Adresse"; else where="${SLOT_URLS[$new]}"; fi
           echo " $(date '+%H:%M:%S') $url benutzt schon ein anderer Pod – wechsle auf $where" >> "$LOG_DIR/heartbeat.log"
           echo "$new" > "$SLOT_FILE"
