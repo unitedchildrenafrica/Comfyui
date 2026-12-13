@@ -181,6 +181,19 @@ export interface JobRecord {
   createdAt: number;
   /** „Gelöschte Sets neu generieren“: prompt_id des Original-Jobs */
   restoredFrom?: string;
+  /** „In HD neu erstellen“ (lib/hd.ts) – die Datei liegt dann unter „hd/…“ */
+  hd?: {
+    /** prompt_id des Original-Clips */
+    of: string;
+    method: "upscale" | "direct";
+    /** Größe der HD-Fassung */
+    width: number;
+    height: number;
+    /** nur "upscale": zweiter Durchgang der Hochskalier-Node */
+    scale?: number;
+    upscaleModel?: string;
+    denoise?: number;
+  };
 }
 
 export interface BatchRecord {

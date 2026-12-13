@@ -9,12 +9,13 @@ import { parseVideoBatch, settingsForItem } from "../h3batch";
 import { cleanLibrary } from "../refLibrary";
 import type { BatchRecord, H3Settings, ImageSettings, JobRecord, PromptItem } from "../types";
 import { type DetailerOptions, type InputSpec, adetailerWanted } from "../builders/detailer";
-import { ComfyPromptError, comboValues, getNodeInfo, nodeExists, queuePrompt } from "./comfy";
+import { ComfyPromptError, ComfyUnavailableError, comboValues, getNodeInfo, nodeExists, queuePrompt } from "./comfy";
 import { getClientId, registerPromptNodes } from "./events";
 import { ensureRefsOnPod } from "./refs";
 import { refLimitError } from "../h3refs";
 import { getAppSettings, saveBatch, saveJob } from "./store";
-import { currentPod, serverMode, withRole } from "./podLink";
+import { currentPod, serverMode, withPod, withRole } from "./podLink";
+import { HD_DENOISE, HD_FOLDER, HD_UPSCALE_NODE, type HdMethod, hdPlan, hdScale, hdSettings, pickUpscaleModel } from "../hd";
 import { type ModelLists, jobFolder, remapJobModels, uniqueModels } from "../restore";
 
 /** Pod, auf dem gerade eingereiht wird (Server-Modus) */
@@ -296,7 +297,7 @@ async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: st
   const ids: string[] = [];
   for (const [index, { job, settings }] of remapped.entries()) {
     let wf;
-    if (kind === "video") wf = buildH3({ settings: settings as H3Settings, seed: job.seed });
+    if (kind === "video") wf = buildH3({ settings: settings as H3Settings, seed: job.seed, ...hdBuild(job) });
     else {
       const s = settings as ImageSettings;
       const prompt = job.prompt ?? { positive: s.positive, negative: s.negative, name: job.label || "bild" };
@@ -338,6 +339,121 @@ async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: st
     await saveBatch({ id: batchId, generator: group[0].generator as BatchRecord["generator"], promptIds: ids, total: group.length, createdAt: Date.now() });
   }
   return batchId ?? null;
+}
+
+/** Modelllisten des Pods im aktuellen Kontext (nur was Video-Jobs brauchen) */
+async function videoListsHere(): Promise<ModelLists> {
+  const [unet, clip, lora] = await Promise.all(["UNETLoader", "CLIPLoader", "LoraLoader"].map((n) => getNodeInfo(n)));
+  return { bild: {}, video: { unet: comboValues(unet, "unet_name"), text_encoder: comboValues(clip, "clip_name"), lora: comboValues(lora, "lora_name") } };
+}
+
+/** Ausgabeordner und zweiter Durchgang eines HD-Jobs (auch beim „neu generieren“ gelöschter Sets) */
+const hdBuild = (job: Pick<JobRecord, "hd">) =>
+  job.hd
+    ? {
+        folder: HD_FOLDER,
+        ...(job.hd.method === "upscale" && job.hd.scale && job.hd.upscaleModel
+          ? { hires: { scale: job.hd.scale, upscaleModel: job.hd.upscaleModel, denoise: job.hd.denoise ?? HD_DENOISE } }
+          : {}),
+      }
+    : {};
+
+export interface HdResult extends SubmitResult {
+  skipped: { name: string; reason: string }[];
+  podId?: string;
+  method: HdMethod;
+  /** "upscale": womit hochskaliert wird */
+  upscaleModel?: string;
+}
+
+/** Was der Pod im aktuellen Kontext für den Weg "upscale" mitbringt (null = Node fehlt) */
+export async function hdUpscaleHere(): Promise<{ models: string[]; pick: string } | null> {
+  const info = await getNodeInfo(HD_UPSCALE_NODE);
+  if (!info) return null;
+  const models = comboValues(info, "upscale_model");
+  return { models, pick: pickUpscaleModel(models) };
+}
+
+/**
+ * „In HD neu erstellen“: gewählte H3-Clips mit gleichem Seed und gleichen Einstellungen noch einmal
+ * einreihen – auf dem gewählten Pod (Server-Modus), Ausgabe nach „hd/…“. "upscale": gleiche Auflösung
+ * plus Hochskalier-Durchgang; "direct": gleich in der hohen Auflösung. Fehlt einem Clip ein Modell
+ * oder eine Referenz auf diesem Pod, wird nur er ausgelassen.
+ */
+export function submitHdJobs(jobs: Record<string, JobRecord | undefined>, ids: string[], shortSide: number, method: HdMethod, podId: string | null): Promise<HdResult> {
+  return serverMode() ? withPod(podId, () => submitHdJobsHere(jobs, ids, shortSide, method)) : submitHdJobsHere(jobs, ids, shortSide, method);
+}
+
+async function submitHdJobsHere(jobs: Record<string, JobRecord | undefined>, ids: string[], shortSide: number, method: HdMethod): Promise<HdResult> {
+  const plan = hdPlan(ids, jobs, shortSide);
+  const todo = plan.filter((c) => !c.skip);
+  const batchId = randomUUID().replace(/-/g, "").slice(0, 16);
+  const result: HdResult = {
+    batchId,
+    promptIds: [],
+    seeds: [],
+    failed: [],
+    skipped: plan.filter((c) => c.skip).map((c) => ({ name: c.label, reason: c.skip! })),
+    podId: podHere(),
+    method,
+  };
+  if (!todo.length) return result;
+  const up = method === "upscale" ? await hdUpscaleHere() : null;
+  if (method === "upscale" && !up) {
+    throw new Error("Auf diesem Pod fehlt die Hochskalier-Node (ComfyUI-DaSiWa-Nodes zu alt). Dort setup.sh noch einmal laufen lassen – oder „Neu in voller Auflösung“ wählen.");
+  }
+  if (up) result.upscaleModel = up.pick;
+  const lists = await videoListsHere();
+  const clientId = getClientId();
+  const refsDone = new Set<string>();
+
+  for (const clip of todo) {
+    const job = jobs[clip.promptId]!;
+    const to = clip.to!;
+    const hd: NonNullable<JobRecord["hd"]> = {
+      of: job.promptId,
+      method,
+      ...to,
+      ...(up ? { scale: hdScale(clip.from!, to), upscaleModel: up.pick, denoise: HD_DENOISE } : {}),
+    };
+    try {
+      const { settings, missing } = remapJobModels({ ...job, settings: hdSettings(job, shortSide, method) }, lists);
+      if (missing.length) throw new Error(`Modell fehlt auf diesem Pod: ${uniqueModels(missing).map((m) => m.name).join(", ")}`);
+      const refs = (settings.refs ?? []).filter((r) => r.filename && !refsDone.has(r.filename));
+      await ensureRefsOnPod(refs);
+      for (const r of refs) refsDone.add(r.filename);
+      const wf = buildH3({ settings, seed: job.seed, ...hdBuild({ hd }) });
+      const promptId = await queuePrompt(wf, clientId);
+      registerPromptNodes(promptId, wf);
+      result.promptIds.push(promptId);
+      result.seeds.push(job.seed);
+      const { restoredFrom: _r, ...rest } = job;
+      await saveJob({
+        ...rest,
+        promptId,
+        podId: podHere(),
+        settings,
+        batchId: todo.length > 1 ? batchId : undefined,
+        index: result.promptIds.length - 1,
+        // in der Warteschlange vom Original unterscheidbar
+        label: `${job.label} · HD`,
+        createdAt: Date.now(),
+        hd,
+      });
+    } catch (err) {
+      // Pod gar nicht erreichbar: nicht für jeden Clip einzeln scheitern
+      if (err instanceof ComfyUnavailableError && !result.promptIds.length) throw err;
+      result.failed.push({
+        name: job.label,
+        error: err instanceof Error ? err.message : String(err),
+        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
+      });
+    }
+  }
+  if (result.promptIds.length > 1) {
+    await saveBatch({ id: batchId, generator: "h3", promptIds: result.promptIds, total: result.promptIds.length, createdAt: Date.now() });
+  }
+  return result;
 }
 
 /** ADetailer: Eingänge und Erkennungsmodelle vom Pod holen – mit klarer Meldung, wenn etwas fehlt. */

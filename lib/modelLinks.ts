@@ -8,6 +8,7 @@ export const MODEL_TYPES = {
   text_encoder: { label: "Text-Encoder", folder: "text_encoders" },
   upscaler: { label: "Upscaler", folder: "upscale_models" },
   embedding: { label: "Embedding", folder: "embeddings" },
+  latent_upscaler: { label: "Latent-Upscaler (H3, für HD)", folder: "latent_upscale_models" },
 } as const;
 
 export type ModelType = keyof typeof MODEL_TYPES;

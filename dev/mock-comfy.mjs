@@ -48,6 +48,8 @@ const NODES = {
   },
   MiniMaxH3Director: { mode: combo(["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]), ref_image_size: combo(["match", "max"]) },
   FrameInterpolationModelLoader: { model_name: combo(["rife_v4.26.safetensors"]) },
+  // „In HD neu erstellen“: MOCK_NO_UPSCALE=1 = Node fehlt, MOCK_NO_UPSCALER=1 = nur „interpolation“
+  ...(process.env.MOCK_NO_UPSCALE ? {} : { DaSiWaH3TiledUpscale: { upscale_model: combo(["interpolation", ...(process.env.MOCK_NO_UPSCALER ? [] : ["minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"])]) } }),
   FrameInterpolate: {},
   WanVideoNAG: { input_type: combo(["default", "batched"]) },
   ...Object.fromEntries(

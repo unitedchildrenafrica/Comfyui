@@ -394,6 +394,10 @@ if want video; then
      "$M/frame_interpolation" rife_v4.26.safetensors "${HFH[@]}"
   dl "$HF/Kim2091/2x-AnimeSharpV4/resolve/main/2x-AnimeSharpV4_RCAN.safetensors" \
      "$M/upscale_models" 2x-AnimeSharpV4_RCAN.safetensors "${HFH[@]}"
+  # Latent-Upscaler (LBH, 2D v1, 364 MB) für „In HD neu erstellen“ – die DaSiWa-Node „Enhanced Upscale“
+  # findet ihn unter latent_upscale_models; ohne ihn würde nur interpoliert
+  dl "$HF/LBH-123-AI/Minimax_h3_latent_Upscaler/resolve/main/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors" \
+     "$M/latent_upscale_models" minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors "${HFH[@]}"
   # Manche Workflows suchen die VAEs im vae-Hauptordner
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_video_vae_fp16.safetensors" "$M/vae/minimax_h3_video_vae_fp16.safetensors"
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors" "$M/vae/minimax_h3_audio_vae_fp32.safetensors"

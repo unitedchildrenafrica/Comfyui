@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import type { NextRequest } from "next/server";
 import { dayKey, safeTimeZone } from "@/lib/days";
+import { isHdFolder } from "@/lib/hd";
 import { type MediaFile, getHistory } from "@/lib/server/history";
 import { errorResponse } from "@/lib/server/http";
 import { deletedMap, isDeleted, listMirrored } from "@/lib/server/mirror";
@@ -20,7 +21,7 @@ interface Row {
 const key = (f: { subfolder: string; filename: string }) => `${f.subfolder}/${f.filename}`;
 
 /**
- * GET /api/history?folder=wai&kind=image|video&day=2026-12-09&tz=Europe/Berlin&limit=300&before=<Cursor>
+ * GET /api/history?folder=wai&kind=image|video&day=2026-12-09&tz=Europe/Berlin&limit=300&before=<Cursor>&nohd=1
  * Neueste zuerst, seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
  * Bild/Video filtert der Server – sonst fielen ältere Ordner nach ein paar großen Batches aus der Liste.
  * „days“: alle Tage (in der Zeitzone tz) mit Anzahl, nach Ordner/Art gefiltert, aber vor dem Tag-Filter.
@@ -31,6 +32,8 @@ export async function GET(req: NextRequest) {
     const limit = Math.min(1000, Math.max(1, Number(q.get("limit") ?? q.get("max") ?? 300) || 300));
     const folder = (q.get("folder") ?? "").replace(/^\/+|\/+$/g, "");
     const kind = q.get("kind");
+    // nohd=1: HD-Fassungen („hd/…“) ausblenden – sie haben in der Galerie einen eigenen Bereich
+    const noHd = q.get("nohd") === "1" && !isHdFolder(folder);
     const before = q.get("before");
     const day = /^\d{4}-\d{2}-\d{2}$/.test(q.get("day") ?? "") ? q.get("day")! : "";
     const tz = safeTimeZone(q.get("tz"));
@@ -75,6 +78,7 @@ export async function GET(req: NextRequest) {
       rows = rows.filter((_, i) => keep[i]);
     }
 
+    if (noHd) rows = rows.filter((r) => !isHdFolder(r.file.subfolder));
     rows = rows.filter(
       (r) => (!folder || r.file.subfolder === folder || r.file.subfolder.startsWith(folder + "/")) && (kind !== "image" && kind !== "video" ? true : r.file.kind === kind),
     );

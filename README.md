@@ -218,7 +218,7 @@ Beim ersten Mal fragt das Skript nach GitHub-Token, App-Passwort und dem bisheri
 - einen Tunnel mit Zufalls-Adresse
 - ein **Lebenszeichen** an den Server, jede Minute
 
-**Zwei Pods gleichzeitig (Bilder + Videos):** Im Server-Modus können mehrere Pods angemeldet sein. Ein Pod mit `setup.sh bilder` macht automatisch die Bilder, der andere (`alles` oder `video`) die Videos – beides läuft parallel. Warteschlange und Galerie zeigen beide Pods, „Modelle laden“ fragt, auf welchen Pod. Unter **Setup → Pods** lässt sich die Rolle auch von Hand festlegen („Nur Bilder“ / „Nur Videos“). Läuft nur ein Pod, macht er beides wie bisher. Zählt ein neuer Pod Dateinamen wieder ab `00001`, bekommt die Kopie auf dem Server einen eindeutigen Namen – nichts wird überschrieben oder versteckt.
+**Zwei Pods gleichzeitig (Bilder + Videos):** Im Server-Modus können mehrere Pods angemeldet sein. Ein Pod mit `setup.sh bilder` macht automatisch die Bilder, der andere (`alles` oder `video`) die Videos – beides läuft parallel. Warteschlange und Galerie zeigen beide Pods, „Modelle laden“ fragt, auf welchen Pod. Unter **Setup → Pods** lässt sich die Rolle auch von Hand festlegen („Nur Bilder“ / „Nur Videos“). Läuft nur ein Pod, macht er beides wie bisher. Zwei Video-Pods: Die normalen Video-Jobs gehen weiter an **einen** (den älteren, oder den unter Setup → Pods festgelegten); der zweite bekommt die Jobs aus **In HD neu erstellen** (siehe unten). Zählt ein neuer Pod Dateinamen wieder ab `00001`, bekommt die Kopie auf dem Server einen eindeutigen Namen – nichts wird überschrieben oder versteckt.
 
 In der App zeigt **Setup → Pods**, welche Pods verbunden sind. Optional geht statt der Zufalls-Adresse ein fester Tunnel für den Pod (siehe unten).
 
@@ -311,6 +311,15 @@ Der Bild-Modus hat eine **eigene Auflösung**, Standard **nativ 1080p** (1920×1
 
 (Das offizielle MiniMax-H3-Image wurde ausprobiert und wieder entfernt – die Bilder aus dem Video-Take sahen besser aus.)
 
+### In HD neu erstellen (MiniMax H3)
+
+**Galerie → Verwalten → Clips antippen → HD.** Ein Dialog zeigt je Clip alte → neue Größe und fragt nach Auflösung, Weg und (bei mehreren Video-Pods) dem Pod; erst der Knopf unten reiht die Jobs ein. Die Ergebnisse landen in `hd/<Datum>/<Clip-Name>` und erscheinen **nur** im Galerie-Bereich **HD** – „Alle“ und „Videos“ blenden sie aus. Bilder, Wan-Clips und HD-Fassungen selbst werden ausgelassen.
+
+- **Auflösung** = kurze Kante (Standard 1088 = „1080p“, dazu 960 und 864), Seitenverhältnis bleibt, alles im 32er-Raster: 1344×768 → 1920×1088, 768×1344 → 1088×1920, 1024×768 → 1440×1088.
+- **Weg „Gleicher Clip, hochskaliert“ (Standard):** Der Clip wird mit gleichem Seed in der **Original-Auflösung** noch einmal gerechnet (nur so kommt derselbe Clip heraus) und im selben Job von der DaSiWa-Node *MiniMaxH3 Enhanced Upscale* (`DaSiWaH3TiledUpscale`) im Latent hochskaliert und mit einem Schritt (Denoise 0,2) nachgeschärft; der Ton bleibt unverändert. Dafür lädt `setup.sh` den gelernten Latent-Upscaler (364 MB) nach `models/latent_upscale_models`. Fehlt er, wird nur interpoliert (der Dialog warnt und bietet „Upscaler laden“ an); fehlt die Node, ist der Weg gesperrt.
+- **Weg „Neu in voller Auflösung“:** gleicher Seed direkt in der hohen Auflösung. Das ergibt einen **anderen Take** – der Seed gilt nur für eine Auflösung – und dauert deutlich länger; H3 ist auf ca. 1 Megapixel trainiert.
+- **Pod:** Vorgeschlagen wird ein Video-Pod, der gerade keine normalen Jobs bekommt (der zweite Video-Pod), sonst der Bilder-Pod, wenn er Videos kann, sonst der Video-Pod. Modelle werden wie bei „Gelöschte Sets neu generieren“ auf die Namen des Ziel-Pods umgesetzt, Referenzen aus der Server-Kopie nachgeladen. Fehlt einem Clip dort ein Modell oder eine Referenz, wird nur er ausgelassen.
+
 ### MiniMax H3: Wie Prompt und Referenzen übergeben werden
 
 Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_director.py`):
@@ -326,6 +335,7 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Anima: Welche Shift-Node richtig ist (`ModelSamplingAuraFlow` wird bevorzugt, sonst `ModelSamplingSD3`). Ergebnis in `lib/builders/anima.ts` notieren
 - [ ] H3: Testlauf ohne und mit Refs; prüfen, ob `width`/`height` gegen `timeline_data.resolution` gewinnen
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
+- [ ] In HD neu erstellen: erster Clip auf dem Pod – gibt es die Node `DaSiWaH3TiledUpscale` dort, stimmt die Zielgröße (1920×1088), bleibt es derselbe Clip (auch auf dem zweiten Pod), Zeit/VRAM/RAM mit RIFE bei 1080p
 - [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)
 - [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
 - [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod

@@ -1,3 +1,4 @@
+import { HD_UPSCALE_NODE } from "../hd";
 import template from "@/workflows/MiniMaxH3WF.json";
 import { buildH3Prompt, safeClipName } from "../h3prompt";
 import { audioCutSeconds, cutAudio } from "../h3refs";
@@ -7,8 +8,14 @@ import { type ApiWorkflow, assertValid, clone, node, removeNodes } from "./commo
 export interface H3JobInput {
   settings: H3Settings;
   seed: number;
+  /** oberster Ausgabeordner statt „video“ (z. B. „hd“ für die HD-Fassungen) */
+  folder?: string;
+  /** zweiter Durchgang: Latent hochskalieren und nachschärfen (DaSiWa „Enhanced Upscale“), siehe lib/hd.ts */
+  hires?: { scale: number; upscaleModel: string; denoise: number };
 }
 
+/** Node-ID des HD-Durchgangs */
+export const HIRES_NODE = "9700";
 export const H3_MAX_LORAS = 10;
 export const H3_MAX_IMAGES = 9;
 export const H3_MAX_AUDIO = 3;
@@ -63,7 +70,7 @@ export function h3StillSize(s: Pick<H3Settings, "width" | "height" | "stillWidth
   return { width: s.stillWidth ?? s.width, height: s.stillHeight ?? s.height };
 }
 
-export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflow {
+export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInput): ApiWorkflow {
   const s = input.still ? { ...input, ...h3StillSize(input), duration: H3_STILL_SECONDS } : input;
   const wf = clone(template) as unknown as ApiWorkflow;
   const prompt = h3PromptText(s);
@@ -151,10 +158,33 @@ export function buildWorkflow({ settings: input, seed }: H3JobInput): ApiWorkflo
     removeNodes(wf, ["2737"]);
     node(wf, "1512:2592").inputs.model = ["2678", 0];
   }
+  if (hires) {
+    // Zweiter Durchgang zwischen Sampler und Decode: Das fertige Video+Audio-Latent wird hochskaliert
+    // und kurz nachgeschärft (1 Schritt). Verdrahtung laut docs/minimax_h3_tiled_upscale.md der
+    // DaSiWa-Nodes: Modell ohne Vorschau-Wrapper, Conditioning des ersten Durchgangs, dazu Director-
+    // Guide + Video-VAE (Start-/Endbilder werden in Zielgröße neu kodiert). Der Ton bleibt unverändert.
+    wf[HIRES_NODE] = {
+      class_type: HD_UPSCALE_NODE,
+      inputs: {
+        model: ["2678", 0],
+        conditioning: ["1512:2701", 0],
+        latent: ["1512:2796", 0],
+        scale: hires.scale,
+        upscale_model: hires.upscaleModel,
+        steps: 1,
+        denoise: hires.denoise,
+        seed,
+        director_guide: ["2730", 0],
+        vae: ["1512:2584", 0],
+      },
+    };
+    node(wf, "1512:2671").inputs.samples = [HIRES_NODE, 0];
+    node(wf, "1512:2782").inputs.samples = [HIRES_NODE, 0];
+  }
   node(wf, "2568").inputs.quality = s.quality;
   // Clip-Name als Dateiname (der Video-Node hängt _00001, _00002 … an), Ordner bleibt nach Datum
   const clip = safeClipName(s.clipName ?? "");
-  if (clip) node(wf, "2568").inputs.filename_prefix = `video/%date:yyyy-MM-dd%/${clip}`;
+  if (clip || folder) node(wf, "2568").inputs.filename_prefix = `${folder || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
   // „Auto“ wählt bei DaSiWa zuerst AV1 – das importiert die iPhone-Fotos-App nicht.
   // Deshalb standardmäßig H.264 8-bit mit AAC in MP4 (Werte aus _CODEC_OPTIONS usw.).
   if (s.videoCodec !== "Auto") {

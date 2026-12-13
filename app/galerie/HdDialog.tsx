@@ -1,0 +1,215 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrorBox, Segmented, Select, WarnBox } from "@/components/ui";
+import { api } from "@/lib/client";
+import { HD_PRESETS, HD_SHORT_DEFAULT, type HdClip, type HdMethod, type HdPod } from "@/lib/hd";
+
+type Upscale = { models: string[]; pick: string } | null | undefined;
+interface Plan {
+  shortSide: number;
+  clips: HdClip[];
+  server: boolean;
+  pods: (HdPod & { waiting: number; upscale: Upscale })[];
+  preferred: string | null;
+  upscale?: Upscale;
+  upscaler: { filename: string; url: string; sizeBytes: number };
+}
+export interface HdDone {
+  promptIds: string[];
+  failed: { name: string; error: string }[];
+  skipped: { name: string; reason: string }[];
+  podId?: string;
+}
+
+const podName = (p: { id: string; gpu?: string }) => `${p.id}${p.gpu ? ` (${p.gpu})` : ""}`;
+
+/**
+ * Bestätigung für „In HD neu erstellen“: zeigt je Clip alte → neue Größe, lässt Auflösung, Weg und
+ * (bei mehreren Video-Pods) den Pod wählen. Abgeschickt wird erst mit dem Knopf unten.
+ */
+export function HdDialog({ promptIds, onClose, onDone }: { promptIds: string[]; onClose: () => void; onDone: (r: HdDone) => void }) {
+  const [shortSide, setShortSide] = useState(HD_SHORT_DEFAULT);
+  const [method, setMethod] = useState<HdMethod>("upscale");
+  const [pod, setPod] = useState<string | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loadMsg, setLoadMsg] = useState<string | null>(null);
+  const poll = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const p = await api<Plan>("/api/hd", { method: "POST", json: { promptIds, shortSide, dryRun: true } });
+      setPlan(p);
+      setPod((cur) => (cur && p.pods.some((x) => x.id === cur) ? cur : p.preferred));
+      setError(null);
+      return p;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }, [promptIds, shortSide]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => () => void (poll.current && clearInterval(poll.current)), []);
+
+  const target = plan?.pods.find((p) => p.id === pod) ?? null;
+  // undefined = Pod hat nicht geantwortet, null = Node fehlt
+  const upscale: Upscale = plan ? (plan.server ? target?.upscale : plan.upscale) : undefined;
+  const todo = useMemo(() => (plan?.clips ?? []).filter((c) => !c.skip), [plan]);
+  const skipped = (plan?.clips ?? []).filter((c) => c.skip);
+  const groups = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const c of todo) {
+      const k = `${c.from!.width}×${c.from!.height} → ${c.to!.width}×${c.to!.height}`;
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return [...m];
+  }, [todo]);
+  const noPod = !!plan?.server && !plan.pods.length;
+  const blocked = method === "upscale" && upscale === null;
+
+  async function loadUpscaler() {
+    if (!plan) return;
+    setLoadMsg("Upscaler wird geladen …");
+    try {
+      const r = await api<{ errors?: string[] }>(`/api/models/downloads${pod ? `?pod=${encodeURIComponent(pod)}` : ""}`, {
+        method: "POST",
+        json: { items: [{ url: plan.upscaler.url, type: "latent_upscaler", filename: plan.upscaler.filename, sizeBytes: plan.upscaler.sizeBytes, title: "H3 Latent-Upscaler" }] },
+      });
+      if (r.errors?.length) return setLoadMsg(`Laden fehlgeschlagen: ${r.errors.join(" · ")}`);
+      // ComfyUI sieht die Datei, sobald sie fertig ist – bis dahin alle 6 s nachsehen (höchstens 3 min)
+      let tries = 0;
+      poll.current && clearInterval(poll.current);
+      poll.current = setInterval(async () => {
+        const p = await load();
+        const u = p?.server ? p.pods.find((x) => x.id === pod)?.upscale : p?.upscale;
+        if ((u && u.pick !== "interpolation") || ++tries > 30) {
+          poll.current && clearInterval(poll.current);
+          setLoadMsg(u && u.pick !== "interpolation" ? null : "Der Upscaler ist noch nicht da – unter Modelle nachsehen.");
+        }
+      }, 6000);
+    } catch (err) {
+      setLoadMsg(`Laden fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api<HdDone>("/api/hd", { method: "POST", json: { promptIds, shortSide, method, ...(pod ? { podId: pod } : {}) } });
+      onDone(r);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 md:items-center" role="dialog" aria-modal="true" aria-label="In HD neu erstellen" onClick={onClose}>
+      <div className="card max-h-[92dvh] w-full max-w-lg space-y-3 overflow-y-auto rounded-b-none p-4 md:rounded-b-2xl" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-base font-semibold">In HD neu erstellen</h2>
+        {!plan && !error && <p className="text-sm text-muted">Lade …</p>}
+        {plan && (
+          <>
+            <div className="space-y-1 text-sm">
+              {groups.map(([k, n]) => (
+                <p key={k}>
+                  <span className="font-medium">
+                    {n} {n === 1 ? "Clip" : "Clips"}
+                  </span>{" "}
+                  · {k}
+                </p>
+              ))}
+              {!todo.length && <p className="text-soft">Von der Auswahl lässt sich nichts in HD neu erstellen.</p>}
+              {skipped.length > 0 && (
+                <details className="text-xs text-muted">
+                  <summary>
+                    {skipped.length} {skipped.length === 1 ? "wird" : "werden"} ausgelassen
+                  </summary>
+                  {skipped.slice(0, 30).map((c) => (
+                    <p key={c.promptId}>
+                      {c.label}: {c.skip}
+                    </p>
+                  ))}
+                </details>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs text-soft">Auflösung (kurze Kante)</p>
+              <Segmented value={shortSide} options={HD_PRESETS} onChange={setShortSide} />
+            </div>
+
+            <div className="space-y-1">
+              <p className="text-xs text-soft">Weg</p>
+              <Segmented
+                value={method}
+                options={[
+                  { value: "upscale", label: "Gleicher Clip, hochskaliert" },
+                  { value: "direct", label: "Neu in voller Auflösung" },
+                ]}
+                onChange={setMethod}
+              />
+              <p className="text-xs text-muted">
+                {method === "upscale"
+                  ? "Rechnet den Clip mit gleichem Seed in der Original-Auflösung noch einmal – das ergibt denselben Clip – und skaliert ihn im selben Job hoch und schärft nach. Auf einem anderen Pod können Kleinigkeiten abweichen."
+                  : "Rechnet mit gleichem Seed direkt in der hohen Auflösung. Das wird ein anderer Take (andere Bewegung, andere Details), dauert deutlich länger, und H3 ist nur auf ca. 1 Megapixel trainiert."}
+              </p>
+            </div>
+
+            {plan.server && plan.pods.length > 0 && (
+              <div className="space-y-1">
+                <p className="text-xs text-soft">Pod</p>
+                {plan.pods.length > 1 ? (
+                  <Select
+                    value={pod ?? ""}
+                    onChange={setPod}
+                    options={plan.pods.map((p) => ({
+                      value: p.id,
+                      label: `${podName(p)}${p.role === "video" ? " – macht die normalen Videos" : p.role === "bild" ? " – macht die Bilder" : " – frei"}${p.waiting ? ` · ${p.waiting} in der Warteschlange` : ""}`,
+                    }))}
+                  />
+                ) : (
+                  <p className="text-sm">
+                    {podName(plan.pods[0])}
+                    {plan.pods[0].waiting ? ` · ${plan.pods[0].waiting} in der Warteschlange` : ""}
+                  </p>
+                )}
+                {plan.pods.length === 1 && <p className="text-xs text-muted">Es ist nur ein Video-Pod verbunden – die HD-Jobs stellen sich hinter seine laufenden Clips. Mit einem zweiten Video-Pod laufen sie nebenher.</p>}
+              </div>
+            )}
+            {noPod && <WarnBox>Kein Video-Pod verbunden – erst einen Pod starten.</WarnBox>}
+
+            {method === "upscale" && upscale === null && (
+              <WarnBox>Auf diesem Pod fehlt die Hochskalier-Node (ComfyUI-DaSiWa-Nodes zu alt). Dort das Setup noch einmal laufen lassen – oder „Neu in voller Auflösung“ wählen.</WarnBox>
+            )}
+            {method === "upscale" && upscale && upscale.pick === "interpolation" && (
+              <WarnBox>
+                Auf diesem Pod liegt kein gelernter Upscaler – hochskaliert wird dann einfach interpoliert (weicher, kann Doppelkonturen geben).{" "}
+                <button type="button" className="underline" onClick={loadUpscaler} disabled={!!loadMsg && /wird geladen/.test(loadMsg)}>
+                  Upscaler laden ({Math.round(plan.upscaler.sizeBytes / 1e6)} MB)
+                </button>
+                {loadMsg && <span className="block pt-1">{loadMsg}</span>}
+              </WarnBox>
+            )}
+            {method === "upscale" && upscale && upscale.pick !== "interpolation" && <p className="text-xs text-muted">Upscaler: {upscale.pick}</p>}
+          </>
+        )}
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <div className="flex gap-2 pt-1">
+          <button type="button" className="btn btn-ghost flex-1" onClick={onClose} disabled={busy}>
+            Abbrechen
+          </button>
+          <button type="button" className="btn btn-primary flex-[2]" onClick={start} disabled={busy || !plan || !todo.length || noPod || blocked}>
+            {busy ? "Wird eingereiht …" : todo.length ? `${todo.length} ${todo.length === 1 ? "Clip" : "Clips"} in HD erstellen` : "Nichts zu tun"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

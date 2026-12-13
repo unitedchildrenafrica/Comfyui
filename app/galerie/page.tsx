@@ -6,6 +6,8 @@ import { useRouter } from "next/navigation";
 import { ComfyDown, ErrorBox, Segmented, Select } from "@/components/ui";
 import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import { dayKey, dayLabel } from "@/lib/days";
+import { HD_FOLDER, isHdFolder } from "@/lib/hd";
+import { HdDialog } from "./HdDialog";
 import { cleanSetName } from "@/lib/check";
 import { formatDuration } from "@/lib/format";
 
@@ -28,7 +30,7 @@ export default function GalleryPage() {
   const router = useRouter();
   const [items, setItems] = useState<Item[] | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [kind, setKind] = useState<"all" | "image" | "video" | "fav">("all");
+  const [kind, setKind] = useState<"all" | "image" | "video" | "hd" | "fav">("all");
   const [favs, setFavs] = useState<Item[]>([]);
   const [folder, setFolder] = useState("");
   // Filter nach Tag („YYYY-MM-DD“ in der Zeitzone des Handys), leer = alle Tage
@@ -73,7 +75,8 @@ export default function GalleryPage() {
         // ein ganzer Tag möglichst auf einmal (für „Tag als ZIP“ und „Alle auswählen“)
         limit: day ? "1000" : "300",
         tz,
-        ...(folder ? { folder } : {}),
+        // HD-Fassungen liegen unter „hd/…“ und haben ihren eigenen Bereich – sonst ausblenden
+        ...(kind === "hd" ? { folder: HD_FOLDER } : { ...(folder ? { folder } : {}), nohd: "1" }),
         ...(kind === "image" || kind === "video" ? { kind } : {}),
         ...(day ? { day } : {}),
         ...(before ? { before } : {}),
@@ -148,7 +151,7 @@ export default function GalleryPage() {
   const [diskFolders, setDiskFolders] = useState<string[]>([]);
   const [zipInfo, setZipInfo] = useState<{ files: number; bytes: number } | null>(null);
   const folders = useMemo(
-    () => [...new Set([...(items ?? []).map((i) => i.folder).filter((f) => f !== "(ohne)"), ...diskFolders])].sort(),
+    () => [...new Set([...(items ?? []).map((i) => i.folder).filter((f) => f !== "(ohne)"), ...diskFolders])].filter((f) => !isHdFolder(f)).sort(),
     [items, diskFolders],
   );
 
@@ -181,7 +184,9 @@ export default function GalleryPage() {
     () =>
       kind === "fav"
         ? favs
-        : (items ?? []).filter((i) => (kind === "all" || i.kind === kind) && (!folder || i.subfolder === folder || i.subfolder.startsWith(folder + "/"))),
+        : (items ?? []).filter((i) =>
+            kind === "hd" ? isHdFolder(i.subfolder) : (kind === "all" || i.kind === kind) && (!folder || i.subfolder === folder || i.subfolder.startsWith(folder + "/")),
+          ),
     [items, kind, folder, favs],
   );
   const current = open !== null ? shown[open] : null;
@@ -202,6 +207,9 @@ export default function GalleryPage() {
       else next.add(keyOf(it));
       return next;
     });
+  // „In HD neu erstellen“: nur Videos zählen, jeder Job einmal
+  const [hdOpen, setHdOpen] = useState(false);
+  const hdIds = useMemo(() => [...new Set(selectedItems.filter((i) => i.kind === "video").map((i) => i.promptId))], [selectedItems]);
   const endManage = () => {
     setManage(false);
     setSelected(new Set());
@@ -419,15 +427,21 @@ export default function GalleryPage() {
           { value: "all", label: "Alle" },
           { value: "image", label: "Bilder" },
           { value: "video", label: "Videos" },
+          { value: "hd", label: "HD" },
           { value: "fav", label: `⭐ ${favs.length || ""}`.trim() },
         ]}
         onChange={(v) => {
+          // Ordner-Aktionen (ZIP, Löschen, Check) arbeiten mit „folder“ – im HD-Bereich ist das der HD-Ordner
+          if (v === "hd") setFolder(HD_FOLDER);
+          else if (kind === "hd") setFolder("");
           setKind(v);
           setOpen(null);
+          setSelected(new Set());
           if (v === "fav") endManage();
         }}
       />
-      {kind !== "fav" && <Select value={folder} onChange={setFolder} options={[{ value: "", label: "Alle Ordner" }, ...folders]} />}
+      {kind !== "fav" && kind !== "hd" && <Select value={folder} onChange={setFolder} options={[{ value: "", label: "Alle Ordner" }, ...folders]} />}
+      {kind === "hd" && <p className="px-1 text-xs text-muted">HD-Fassungen aus „In HD neu erstellen“ (Verwalten → Clips auswählen → HD). In „Alle“ und „Videos“ tauchen sie nicht auf.</p>}
       {kind !== "fav" && (days.length > 0 || day) && (
         <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1" role="group" aria-label="Nach Tag filtern">
           {[{ day: "", count: 0 }, ...(day && !days.some((d) => d.day === day) ? [{ day, count: 0 }] : []), ...days].map((d) => (
@@ -603,6 +617,11 @@ export default function GalleryPage() {
             <button type="button" className="btn btn-ghost min-h-11 px-3" disabled={!selectedItems.length || busy} onClick={downloadSelected} aria-label="Herunterladen">
               ⬇{selectedItems.length > 1 ? " ZIP" : ""}
             </button>
+            {kind !== "hd" && (
+              <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm font-semibold" disabled={!hdIds.length || busy} onClick={() => setHdOpen(true)} aria-label="In HD neu erstellen">
+                HD
+              </button>
+            )}
             {canDelete && (
               <button type="button" className="btn btn-ghost min-h-11 px-3" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check verschieben">
                 ✅
@@ -615,6 +634,23 @@ export default function GalleryPage() {
             )}
           </div>
         </div>
+      )}
+
+      {hdOpen && (
+        <HdDialog
+          promptIds={hdIds}
+          onClose={() => setHdOpen(false)}
+          onDone={(r) => {
+            setHdOpen(false);
+            setSelected(new Set());
+            const n = r.promptIds.length;
+            setManageMsg(
+              `${n} ${n === 1 ? "Clip" : "Clips"} in HD eingereiht${r.podId ? ` auf Pod ${r.podId}` : ""} – fertig erscheinen sie unter „HD“.` +
+                (r.skipped.length ? ` ${r.skipped.length} ausgelassen.` : "") +
+                (r.failed.length ? ` ${r.failed.length} nicht eingereiht: ${r.failed[0].name} – ${r.failed[0].error}` : ""),
+            );
+          }}
+        />
       )}
 
       {current && (
