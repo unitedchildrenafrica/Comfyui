@@ -16,6 +16,7 @@ import {
   cutSeconds,
   formatClock,
   hdStates,
+  insertClips,
   isCutFolder,
   parseProbe,
   progressSeconds,
@@ -220,6 +221,30 @@ describe("Reihenfolge nach Clip-Nummer", () => {
 
   it("Groß/Klein egal, Namen ohne Nummer alphabetisch", () => {
     expect(sortClips([f("clip_2_00001.mp4"), f("Clip_1_00001.mp4"), f("Intro_00001.mp4")]).map((c) => c.filename)).toEqual(["Clip_1_00001.mp4", "clip_2_00001.mp4", "Intro_00001.mp4"]);
+  });
+
+  it("neue Clips landen an ihrer Stelle im Schnitt, nicht am Ende", () => {
+    const names = (list: { filename: string }[]) => list.map((c) => c.filename.replace(".mp4", ""));
+    const cut = ["Clip_1_00001.mp4", "Clip_1_00002.mp4", "Clip_3_00001.mp4", "Clip_10_00001.mp4"].map((n) => f(n));
+    // neuer Clip 2 zwischen Clip 1 und Clip 3; neuer Durchgang von Clip 1 und Clip 3 zu seiner Gruppe; Clip 11 ans Ende
+    const added = ["Clip_11_00001.mp4", "Clip_3_00002.mp4", "Clip_2_00001.mp4", "Clip_1_00003.mp4"].map((n) => f(n));
+    expect(names(insertClips(cut, added))).toEqual(["Clip_1_00001", "Clip_1_00002", "Clip_1_00003", "Clip_2_00001", "Clip_3_00001", "Clip_3_00002", "Clip_10_00001", "Clip_11_00001"]);
+    // vorhandene Liste bleibt unangetastet
+    expect(cut).toHaveLength(4);
+    // leerer Schnitt = einfach sortiert; nichts Neues = unverändert
+    expect(names(insertClips([], added))).toEqual(["Clip_1_00003", "Clip_2_00001", "Clip_3_00002", "Clip_11_00001"]);
+    expect(insertClips(cut, [])).toEqual(cut);
+    // früherer Durchgang kommt vor den späteren desselben Clips
+    expect(names(insertClips([f("Clip_2_00004.mp4"), f("Clip_2_00006.mp4")], [f("Clip_2_00005.mp4"), f("Clip_2_00001.mp4")]))).toEqual(["Clip_2_00001", "Clip_2_00004", "Clip_2_00005", "Clip_2_00006"]);
+    // derselbe Clip noch einmal: direkt hinter den vorhandenen
+    expect(names(insertClips(cut, [f("Clip_1_00001.mp4")]))).toEqual(["Clip_1_00001", "Clip_1_00001", "Clip_1_00002", "Clip_3_00001", "Clip_10_00001"]);
+  });
+
+  it("von Hand umgestellter Schnitt: der neue Clip geht zu seiner Gruppe, die Reihenfolge bleibt", () => {
+    const names = (list: { filename: string }[]) => list.map((c) => c.filename.replace(".mp4", ""));
+    // Clip 3 bewusst an den Anfang gezogen
+    const cut = ["Clip_3_00001.mp4", "Clip_1_00001.mp4", "Clip_2_00001.mp4"].map((n) => f(n));
+    expect(names(insertClips(cut, [f("Clip_3_00002.mp4"), f("Clip_1_00002.mp4")]))).toEqual(["Clip_3_00001", "Clip_3_00002", "Clip_1_00001", "Clip_1_00002", "Clip_2_00001"]);
   });
 
   it("Dateinamen der einzeln exportierten Clips: durchnummeriert, Stellen nach Anzahl", () => {

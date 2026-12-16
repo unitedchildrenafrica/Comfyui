@@ -48,7 +48,7 @@ export function AddToCut({ items, onClose, onDone }: { items: CutPickItem[]; onC
         <h2 className="font-semibold">
           {items.length} {items.length === 1 ? "Video" : "Videos"} zum Schnitt hinzufügen
         </h2>
-        <p className="text-xs text-muted">Die Videos kommen ans Ende, sortiert nach Clip-Nummer: erst alle Clip 1, dann alle Clip 2 … Verschieben und Kürzen kannst du danach im Schnitt.</p>
+        <p className="text-xs text-muted">Die Videos werden nach Clip-Nummer einsortiert: erst alle Clip 1, dann alle Clip 2 … – auch zwischen die Clips, die schon im Schnitt sind. Verschieben und Kürzen kannst du danach im Schnitt.</p>
         {error && <ErrorBox>{error}</ErrorBox>}
         {!cuts && !error && <p className="text-sm text-muted">Lade …</p>}
         {(cuts ?? []).map((c) => (

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBox, ProgressBar, Segmented, Select, WarnBox } from "@/components/ui";
 import { api, loadLocal, saveLocal, viewUrl } from "@/lib/client";
-import { type Cut, type CutClip, type CutExport, clipSeconds, cutSeconds, formatClock, isCutFolder, isTrimmed, sortClips } from "@/lib/cut";
+import { type Cut, type CutClip, type CutExport, clipSeconds, cutSeconds, formatClock, insertClips, isCutFolder, isTrimmed, sortClips } from "@/lib/cut";
 import { HdDialog } from "../galerie/HdDialog";
 import { ClipThumb, LiveEditor, type LiveEditorHandle } from "./LiveEditor";
 
@@ -297,8 +297,12 @@ export default function SchnittPage() {
   function addItems(items: VideoItem[]) {
     setPicker(false);
     if (!items.length) return;
-    // Immer nach Clip-Nummer: erst alle „Clip 1“, dann alle „Clip 2“ … – egal in welcher Reihenfolge angetippt
-    setClipsNow([...clipsRef.current, ...sortClips(items).map((it) => ({ key: newKey(), promptId: it.promptId, filename: it.filename, subfolder: it.subfolder, label: it.label, start: 0, end: null, duration: null }))]);
+    // Nach Clip-Nummer an ihre Stelle einsortiert (alle „Clip 1“, dann alle „Clip 2“ …) – nicht hinten
+    // angehängt und egal in welcher Reihenfolge angetippt
+    const added: CutClip[] = items.map((it) => ({ key: newKey(), promptId: it.promptId, filename: it.filename, subfolder: it.subfolder, label: it.label, start: 0, end: null, duration: null }));
+    setClipsNow(insertClips(clipsRef.current, added));
+    // zum ersten neuen Clip springen, damit man sieht, wo er gelandet ist
+    setTimeout(() => editor.current?.jump(sortClips(added)[0].key), 150);
   }
 
   function sortByNumber() {
@@ -777,7 +781,7 @@ function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Vi
           onChange={(v) => setSource(v)}
         />
         <div className="flex items-center gap-2">
-          <p className="min-w-0 flex-1 text-xs text-muted">Antippen, was in den Schnitt soll. Hinzugefügt wird nach Clip-Nummer sortiert: erst alle Clip 1, dann alle Clip 2 …</p>
+          <p className="min-w-0 flex-1 text-xs text-muted">Antippen, was in den Schnitt soll. Jeder Clip wird nach seiner Nummer einsortiert: zu den anderen Clip 1, Clip 2 …</p>
           {clipItems.length > 0 && (
             <button type="button" className="btn btn-ghost min-h-9 shrink-0 px-3 text-sm" onClick={() => setPicked(allPicked ? [] : clipItems)}>
               {allPicked ? "Keine" : "Alle"}

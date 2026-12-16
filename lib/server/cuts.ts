@@ -22,6 +22,7 @@ import {
   concatLine,
   cutFileBase,
   hdStates,
+  insertClips,
   parseProbe,
   partFileName,
   progressSeconds,
@@ -199,7 +200,8 @@ export async function appendClips(input: { id?: unknown; name?: unknown; clips?:
       cuts.push(cut);
     }
     // Schlüssel neu vergeben, damit sie im Schnitt eindeutig bleiben
-    cut.clips = cleanClips([...cut.clips, ...add.map((c) => ({ ...c, key: "" }))]);
+    // … und an ihre Stelle einsortiert (alle Clip 1, dann alle Clip 2 …), nicht hinten angehängt
+    cut.clips = cleanClips(insertClips(cut.clips, add.map((c) => ({ ...c, key: "" }))));
     cut.updatedAt = now;
     return { cut, added: add.length };
   });

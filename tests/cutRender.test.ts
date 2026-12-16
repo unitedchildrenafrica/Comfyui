@@ -192,6 +192,13 @@ describe.skipIf(!hasFfmpeg)("Schnitt zusammensetzen (ffmpeg)", () => {
     const more = await cuts.appendClips({ id: cut.id, clips: [clip("a.mp4"), clip("b.mp4")] });
     expect(more.cut.clips).toHaveLength(3);
     expect(new Set(more.cut.clips.map((c) => c.key)).size).toBe(3);
+    // einsortiert statt angehängt: „a“ landet vor „b“ und „hoch“, „b“ dazwischen
+    const sorted = await cuts.appendClips({ name: "Sortiert", clips: [clip("hoch.mp4"), clip("b.mp4")] });
+    expect(sorted.cut.clips.map((c) => c.filename)).toEqual(["b.mp4", "hoch.mp4"]);
+    const again = await cuts.appendClips({ id: sorted.cut.id, clips: [clip("schnell.mp4"), clip("a.mp4"), clip("b.mp4")] });
+    expect(again.cut.clips.map((c) => c.filename)).toEqual(["a.mp4", "b.mp4", "b.mp4", "hoch.mp4", "schnell.mp4"]);
+    expect(new Set(again.cut.clips.map((c) => c.key)).size).toBe(5);
+    await cuts.deleteCut(sorted.cut.id);
     // keine gespeicherten Einstellungen → der Clip bliebe im HD-Schnitt das Original
     const hd = await cuts.cutHdStates(more.cut);
     expect(hd.states.map((s) => s.state)).toEqual(["original", "original", "original"]);

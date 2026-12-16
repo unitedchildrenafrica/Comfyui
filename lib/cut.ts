@@ -367,6 +367,31 @@ export function sortClips<T extends { filename: string; subfolder?: string; time
     .map((x) => x.item);
 }
 
+/**
+ * Neue Clips an ihre Stelle im Schnitt einsortieren (nicht hinten anhängen):
+ * - Gibt es den Clip-Namen schon („Clip 3“), kommt der neue zu dieser Gruppe – dort nach Durchgang
+ *   einsortiert. Das gilt auch, wenn die Gruppe von Hand woandershin geschoben wurde.
+ * - Sonst vor den ersten Clip, der nach ihm käme (Clip 2 vor Clip 3), sonst ans Ende.
+ * Die Reihenfolge der vorhandenen Clips bleibt, wie sie ist.
+ */
+export function insertClips<T extends { filename: string; subfolder?: string; timestamp?: number; start?: number }>(existing: T[], added: T[]): T[] {
+  const out = [...existing];
+  const sameName = (a: T, b: T) => natural.compare(clipNameOf(a.filename).name, clipNameOf(b.filename).name) === 0;
+  for (const clip of sortClips(added)) {
+    const group = out.map((c, i) => (sameName(c, clip) ? i : -1)).filter((i) => i >= 0);
+    let at: number;
+    if (group.length) {
+      const later = group.find((i) => compareClips(out[i], clip) > 0);
+      at = later ?? group[group.length - 1] + 1;
+    } else {
+      const later = out.findIndex((c) => compareClips(c, clip) > 0);
+      at = later >= 0 ? later : out.length;
+    }
+    out.splice(at, 0, clip);
+  }
+  return out;
+}
+
 /** Dateiname eines einzeln exportierten Clips: „03_Clip_3_00002.mp4“ – die Nummer hält die Reihenfolge des Schnitts */
 export function partFileName(index: number, count: number, source: string, ext?: string): string {
   const width = Math.max(2, String(count).length);
