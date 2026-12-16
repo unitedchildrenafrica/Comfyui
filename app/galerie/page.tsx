@@ -8,6 +8,7 @@ import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
 import { dayKey, dayLabel } from "@/lib/days";
 import { HD_FOLDER, isHdFolder } from "@/lib/hd";
 import { HdDialog } from "./HdDialog";
+import { AddToCut } from "../schnitt/AddToCut";
 import { cleanSetName } from "@/lib/check";
 import { formatDuration } from "@/lib/format";
 
@@ -210,8 +211,13 @@ export default function GalleryPage() {
   // „In HD neu erstellen“: nur Videos zählen, jeder Job einmal
   const [hdOpen, setHdOpen] = useState(false);
   const hdIds = useMemo(() => [...new Set(selectedItems.filter((i) => i.kind === "video").map((i) => i.promptId))], [selectedItems]);
+  // „Zum Schnitt“: gewählte Videos an einen Schnitt hängen (ältestes zuerst)
+  const [cutOpen, setCutOpen] = useState(false);
+  const [cutDone, setCutDone] = useState<{ id: string; text: string } | null>(null);
+  const cutItems = useMemo(() => selectedItems.filter((i) => i.kind === "video").sort((a, b) => a.timestamp - b.timestamp || a.filename.localeCompare(b.filename)), [selectedItems]);
   const endManage = () => {
     setManage(false);
+    setCutDone(null);
     setSelected(new Set());
     setManageMsg(null);
     setCheckMoved([]);
@@ -406,6 +412,9 @@ export default function GalleryPage() {
       <div className="flex items-center justify-between px-1">
         <h1 className="text-lg font-semibold">Galerie</h1>
         <span className="flex items-center gap-3">
+          <Link href="/schnitt" className="text-sm text-accent underline">
+            ✂️ Schnitt
+          </Link>
           {kind !== "fav" && (
             <button type="button" className={`btn min-h-9 px-3 text-sm ${manage ? "btn-primary" : "btn-ghost"}`} onClick={() => (manage ? endManage() : setManage(true))}>
               {manage ? "Fertig" : "Verwalten"}
@@ -524,6 +533,14 @@ export default function GalleryPage() {
             </div>
           )}
           {manageMsg && <p className="text-sm text-soft">{manageMsg}</p>}
+          {cutDone && (
+            <p className="text-sm text-soft">
+              {cutDone.text}{" "}
+              <Link href={`/schnitt?id=${cutDone.id}`} className="text-accent underline">
+                Zum Schnitt
+              </Link>
+            </p>
+          )}
           {checkMoved.length > 0 && (
             <Link href="/check" className="btn btn-ghost w-full">
               Zu Check ✅ – jetzt aussortieren
@@ -605,35 +622,54 @@ export default function GalleryPage() {
 
       {manage && (
         <div className="sticky-action">
-          <div className="card flex items-center gap-2 p-2 shadow-lg shadow-black/40">
+          <div className="card p-2 shadow-lg shadow-black/40">
+            {/* Zahl in eigener Zeile: neben sechs Knöpfen ist am Handy kein Platz mehr */}
+            <p className="px-1 pb-1.5 text-xs text-muted">{selectedItems.length} ausgewählt</p>
+            <div className="flex items-center gap-1.5">
             <button
               type="button"
-              className="btn btn-ghost min-h-11 px-3 text-sm"
+              className="btn btn-ghost min-h-11 flex-1 px-2 text-sm"
               onClick={() => setSelected(selectedItems.length === shown.length ? new Set() : new Set(shown.map(keyOf)))}
             >
               {selectedItems.length === shown.length && shown.length ? "Keine" : "Alle"}
             </button>
-            <span className="min-w-0 flex-1 text-sm">{selectedItems.length} ausgewählt</span>
-            <button type="button" className="btn btn-ghost min-h-11 px-3" disabled={!selectedItems.length || busy} onClick={downloadSelected} aria-label="Herunterladen">
-              ⬇{selectedItems.length > 1 ? " ZIP" : ""}
+            <button type="button" className="btn btn-ghost min-h-11 flex-1 gap-1 whitespace-nowrap px-1 text-sm" disabled={!selectedItems.length || busy} onClick={downloadSelected} aria-label="Herunterladen">
+              ⬇{selectedItems.length > 1 ? "ZIP" : ""}
             </button>
             {kind !== "hd" && (
-              <button type="button" className="btn btn-ghost min-h-11 px-3 text-sm font-semibold" disabled={!hdIds.length || busy} onClick={() => setHdOpen(true)} aria-label="In HD neu erstellen">
+              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2 text-sm font-semibold" disabled={!hdIds.length || busy} onClick={() => setHdOpen(true)} aria-label="In HD neu erstellen">
                 HD
               </button>
             )}
+            <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!cutItems.length || busy} onClick={() => setCutOpen(true)} aria-label="Zum Schnitt hinzufügen">
+              ✂️
+            </button>
             {canDelete && (
-              <button type="button" className="btn btn-ghost min-h-11 px-3" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check verschieben">
+              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check verschieben">
                 ✅
               </button>
             )}
             {canDelete && (
-              <button type="button" className="btn btn-danger min-h-11 px-3" disabled={!selectedItems.length || busy} onClick={deleteSelected} aria-label="Löschen">
+              <button type="button" className="btn btn-danger min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={deleteSelected} aria-label="Löschen">
                 {busy ? "…" : "🗑"}
               </button>
             )}
+            </div>
           </div>
         </div>
+      )}
+
+      {cutOpen && (
+        <AddToCut
+          items={cutItems}
+          onClose={() => setCutOpen(false)}
+          onDone={(cut, added) => {
+            setCutOpen(false);
+            setSelected(new Set());
+            setManageMsg(null);
+            setCutDone({ id: cut.id, text: `${added} ${added === 1 ? "Video" : "Videos"} zu „${cut.name}“ hinzugefügt.` });
+          }}
+        />
       )}
 
       {hdOpen && (

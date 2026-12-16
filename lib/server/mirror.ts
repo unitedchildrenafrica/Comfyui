@@ -241,9 +241,10 @@ export function startMirrorLoop() {
 }
 
 /** Gespiegelte Dateien, die noch auf der Platte liegen – neueste zuerst. */
-export async function listMirrored(): Promise<MirroredFile[]> {
+export async function listMirrored(only?: (f: MirroredFile) => boolean): Promise<MirroredFile[]> {
   const idx = await index();
-  const list = Object.values(idx.files);
+  // only: vor dem Blick auf die Platte eingrenzen (z. B. nur HD-Fassungen), spart bei großen Galerien viel
+  const list = only ? Object.values(idx.files).filter(only) : Object.values(idx.files);
   const keep = await Promise.all(
     list.map((f) => {
       const abs = resolveOutputFile(f.subfolder, f.filename);
@@ -251,6 +252,17 @@ export async function listMirrored(): Promise<MirroredFile[]> {
     }),
   );
   return list.filter((_, i) => keep[i]).sort((a, b) => b.timestamp - a.timestamp);
+}
+
+/**
+ * Datei, die auf dem Server selbst entstanden ist (z. B. ein fertiger Schnitt), in den Index
+ * eintragen – sie erscheint dann wie ein gespiegeltes Video in der Galerie.
+ */
+export async function addLocalFile(f: Omit<MirroredFile, "type">) {
+  const idx = await index();
+  idx.files[key(f)] = { ...f, type: "output" };
+  if (idx.deletedAt) delete idx.deletedAt[key(f)];
+  saveSoon();
 }
 
 export async function forgetMirrored(f: { subfolder: string; filename: string }) {

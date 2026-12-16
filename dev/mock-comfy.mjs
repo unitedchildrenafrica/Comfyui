@@ -280,6 +280,11 @@ const server = http.createServer(async (req, res) => {
     const f = url.searchParams.get("filename") || "";
     // input-Ordner wie auf einem echten Pod: nur, was hochgeladen wurde (Neustart = neuer Pod)
     if (url.searchParams.get("type") === "input" && !inputs.has(f)) return json(res, { error: "not found" }, 404);
+    // echte Datei aus dem Ausgabeordner, falls der Mock sie geschrieben hat (z. B. MOCK_PREVIEW_MP4 für den Schnitt-Test)
+    if (OUT_DIR && url.searchParams.get("type") !== "input" && /^[\w.\-]+$/.test(f) && /^[\w.\-/]*$/.test(url.searchParams.get("subfolder") || "") && !(url.searchParams.get("subfolder") || "").includes("..")) {
+      const data = await (await import("node:fs/promises")).readFile(`${OUT_DIR}/${url.searchParams.get("subfolder") || ""}/${f}`).catch(() => null);
+      if (data) { res.writeHead(200, { "content-type": f.endsWith(".mp4") ? "video/mp4" : f.endsWith(".png") ? "image/png" : "application/octet-stream", "content-length": data.length }); return res.end(data); }
+    }
     if (/\.(mp4|wav|mp3)$/.test(f)) { res.writeHead(200, { "content-type": f.endsWith(".mp4") ? "video/mp4" : "audio/wav" }); return res.end(Buffer.alloc(16)); }
     res.writeHead(200, { "content-type": "image/png" });
     return res.end(PNG);

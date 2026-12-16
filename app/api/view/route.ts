@@ -9,6 +9,7 @@ import { favStorePath } from "@/lib/server/favStore";
 import { resolveOutputFile } from "@/lib/server/zip";
 import { mirroredOwner } from "@/lib/server/mirror";
 import { WatermarkError, applyWatermark } from "@/lib/server/watermark";
+import { isCutFolder } from "@/lib/cut";
 
 export const dynamic = "force-dynamic";
 
@@ -70,6 +71,13 @@ export async function GET(req: NextRequest) {
           if (buf) return new Response(new Uint8Array(buf), { headers: { "content-type": "image/webp", "cache-control": "private, max-age=86400" } });
         }
         return await serveFile(abs, req, disposition);
+      }
+    }
+    // Pod-Modus: fertige Schnitte (lib/cut.ts) hat die App selbst in den Ausgabeordner geschrieben
+    if (!serverMode() && qs.get("type") === "output" && isCutFolder(qs.get("subfolder")!)) {
+      const abs = resolveOutputFile(qs.get("subfolder")!, qs.get("filename")!);
+      if (abs && (await fs.stat(abs).then((s) => s.isFile(), () => false))) {
+        return await serveFile(abs, req, p.get("download") ? { "content-disposition": `attachment; filename="${qs.get("filename")!.replace(/"/g, "")}"` } : {});
       }
     }
     // Gesicherte Favoriten (aus der Galerie gelöscht) kommen aus dem Favoriten-Speicher

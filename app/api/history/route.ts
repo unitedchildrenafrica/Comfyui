@@ -7,6 +7,7 @@ import { errorResponse } from "@/lib/server/http";
 import { deletedMap, isDeleted, listMirrored } from "@/lib/server/mirror";
 import { serverMode } from "@/lib/server/podLink";
 import { getJobs } from "@/lib/server/store";
+import { cutExportFiles } from "@/lib/server/cuts";
 import { outputDirAvailable, resolveOutputFile } from "@/lib/server/zip";
 
 export const dynamic = "force-dynamic";
@@ -50,6 +51,13 @@ export async function GET(req: NextRequest) {
       );
     } catch (err) {
       if (!server) throw err;
+    }
+
+    // Pod-Modus: fertige Schnitte stehen nicht im ComfyUI-Verlauf (im Server-Modus sind sie im Spiegel-Index)
+    if (!server) {
+      for (const f of await cutExportFiles().catch(() => [])) {
+        rows.push({ file: { filename: f.filename, subfolder: f.subfolder, type: "output", kind: "video" }, promptId: f.promptId, timestamp: f.timestamp, durationMs: null });
+      }
     }
 
     const canCheck = await outputDirAvailable();

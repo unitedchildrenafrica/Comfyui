@@ -131,6 +131,8 @@ export DEBIAN_FRONTEND=noninteractive
 need=()
 command -v curl >/dev/null || need+=(curl ca-certificates)
 command -v xz >/dev/null || need+=(xz-utils)
+# ffmpeg setzt im Bereich „Schnitt“ die Clips zu einem Video zusammen
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || need+=(ffmpeg)
 if [ ${#need[@]} -gt 0 ]; then apt-get update -qq && apt-get install -y -qq "${need[@]}" >/dev/null; fi
 
 node_major() { node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0; }
