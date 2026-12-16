@@ -324,9 +324,10 @@ Der Bild-Modus hat eine **eigene Auflösung**, Standard **nativ 1080p** (1920×1
 
 **Galerie → ✂️ Schnitt** (oder Galerie → Verwalten → Videos antippen → ✂️). Ein Schnitt ist eine gespeicherte Liste von Clips; es kann beliebig viele geben (`DATA_DIR/cuts.json`).
 
-- **Sortieren:** am Griff ⠿ ziehen (Maus und Finger) oder aufklappen und „Nach oben / Nach unten“. Derselbe Clip darf mehrfach vorkommen („Doppeln“).
-- **Kürzen:** Zeile aufklappen (✂), im Video an die Stelle gehen und „Anfang hier“ / „Ende hier“ – oder Sekunden eintippen.
-- **Vorschau:** spielt die Clips nacheinander mit dem Kürzen ab (zwischen den Clips lädt der Browser kurz nach; im fertigen Video nicht).
+- **Live ansehen:** Oben läuft der Schnitt direkt im Browser – ohne Export. Zwei Videoelemente wechseln sich ab (der nächste Clip ist schon geladen), dazu zeigt die Zeile unter dem Player, welcher Clip gerade läuft.
+- **Timeline:** Bildstreifen aller Clips, die weiße Linie in der Mitte steht fest und der Streifen läuft darunter durch. **Wischen** = spulen, **Clip antippen** = hinspringen, **lange drücken und ziehen** = verschieben, `−`/`+` = Maßstab. Die Vorschaubilder macht der Server mit `ffmpeg` (`/api/cuts/thumb`).
+- **Bearbeiten** (immer der Clip unter der Linie): **Teilen** an der Linie, **Anfang**/**Ende** an die Linie setzen, **Doppeln**, Löschen; unter `⋯` Sekunden genau eintippen oder das Kürzen zurücknehmen („Ganz“).
+- **Liste** darunter: derselbe Schnitt als Zeilen – am Griff ⠿ ziehen sortiert ebenfalls, Antippen springt hin.
 - **Exportieren:** `ffmpeg` setzt alles zu einer MP4 zusammen – dort, wo die App läuft (im Server-Modus auf dem Server, aus den gespiegelten Dateien; ein Pod muss dafür nicht laufen). Harte Schnitte, der Ton kommt aus den Clips. Sind alle Clips ungekürzt und im selben Format, wird nur aneinandergehängt (Sekunden, kein Qualitätsverlust). Sonst wird jeder Clip ins Format des ersten gebracht (Größe mit Rand, Bildrate, H.264 CRF 18, AAC 48 kHz; Clips ohne Ton bekommen Stille) – das dauert je nach Server-CPU; schon gerechnete Abschnitte werden drei Tage wiederverwendet (`DATA_DIR/cut-cache`).
 - **In HD:** baut denselben Schnitt aus den HD-Fassungen der Clips (siehe „In HD neu erstellen“). Fehlen welche, öffnet sich der HD-Dialog nur für diese; danach wartet der Server, bis alle vom Pod da sind, und setzt den Schnitt von selbst zusammen – die Seite kann zu sein, und der Auftrag übersteht einen Neustart der App. Geht ein HD-Job verloren (fehlgeschlagen, abgebrochen, Pod gestoppt), meldet der Schnitt das nach ein paar Minuten; noch einmal „In HD“ reiht nur die fehlenden ein. Clips ohne HD-Möglichkeit (Wan-Animationen, fremde Videos) bleiben das Original und werden auf die HD-Größe vergrößert.
 - **Ergebnis:** unter „Fertige Videos“ im Schnitt (ansehen, herunterladen) und in der Galerie – normale im Ordner `schnitt`, HD-Schnitte unter **HD** (`hd/schnitt`). Löschen wie jedes andere Video in der Galerie.
@@ -350,6 +351,7 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
 - [x] In HD neu erstellen: läuft auf dem ersten und dem zweiten Pod (vom Nutzer bestätigt)
 - [ ] Schnitt: erster Export und erster HD-Schnitt auf dem echten Server (bisher gegen die Attrappe und mit lokalem ffmpeg getestet) – Dauer des Neu-Kodierens bei 1080p auf der Server-CPU, Ton/Übergänge im fertigen Video, Ziehen am iPhone
+- [ ] Schnitt live: am iPhone prüfen – läuft der Ton über die Clip-Grenzen weiter (iOS erlaubt Ton je Videoelement erst nach einem Tippen; sonst hält die Wiedergabe an der Grenze einmal an), Wischen/lange Drücken in der Timeline, Ladezeit der Vorschaubilder bei langen Schnitten
 - [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)
 - [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
 - [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod

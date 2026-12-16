@@ -256,6 +256,59 @@ async function probe(abs: string): Promise<MediaInfo | null> {
   return info;
 }
 
+// --- Vorschaubilder für die Timeline ---------------------------------------------------
+
+let thumbsRunning = 0;
+const thumbQueue: (() => void)[] = [];
+const thumbJobs = new Map<string, Promise<string | null>>();
+
+/** höchstens drei ffmpeg gleichzeitig – eine Timeline fragt schnell hundert Bilder an */
+async function thumbSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (thumbsRunning >= 3) await new Promise<void>((resolve) => thumbQueue.push(resolve));
+  thumbsRunning++;
+  try {
+    return await fn();
+  } finally {
+    thumbsRunning--;
+    thumbQueue.shift()?.();
+  }
+}
+
+/**
+ * Kleines JPEG eines Videos an der Stelle t (Sekunden), zwischengespeichert. null = geht hier nicht
+ * (Datei liegt nicht auf diesem Rechner oder ffmpeg fehlt) – die Seite zeigt dann das Video selbst.
+ */
+export async function clipThumb(subfolder: string, filename: string, t: number): Promise<string | null> {
+  const abs = resolveOutputFile(subfolder, filename);
+  if (!abs || !/\.(mp4|webm|mov|mkv)$/i.test(abs)) return null;
+  const s = await fs.stat(abs).catch(() => null);
+  if (!s?.isFile() || !(await ffmpegAvailable())) return null;
+  const at = Math.max(0, Math.round((Number.isFinite(t) ? t : 0) * 10) / 10);
+  const key = createHash("sha1").update(`${abs}|${s.mtimeMs}|${s.size}|${at}|v1`).digest("hex");
+  const out = path.join(cacheDir(), `th_${key}.jpg`);
+  if (await exists(out)) return out;
+  const running = thumbJobs.get(out);
+  if (running) return running;
+  const job = thumbSlot(async () => {
+    await fs.mkdir(cacheDir(), { recursive: true });
+    const part = `${out}.${process.pid}.part`;
+    const shot = (pos: number) => run(FFMPEG(), ["-hide_banner", "-loglevel", "error", "-y", "-ss", pos.toFixed(2), "-i", abs, "-frames:v", "1", "-vf", "scale=-2:120", "-q:v", "6", "-f", "mjpeg", part]);
+    try {
+      await shot(at);
+      // hinter dem letzten Bild kommt nichts heraus → den Anfang nehmen
+      if (!(await exists(part)) && at > 0) await shot(0);
+      if (!(await exists(part))) return null;
+      await fs.rename(part, out);
+      return out;
+    } catch {
+      await fs.rm(part, { force: true }).catch(() => {});
+      return null;
+    }
+  }).finally(() => thumbJobs.delete(out));
+  thumbJobs.set(out, job);
+  return job;
+}
+
 async function cleanCache() {
   const dir = cacheDir();
   const names = await fs.readdir(dir).catch(() => [] as string[]);

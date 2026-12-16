@@ -4,8 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBox, ProgressBar, Segmented, Select, WarnBox } from "@/components/ui";
 import { api, loadLocal, saveLocal, viewUrl } from "@/lib/client";
-import { type Cut, type CutClip, type CutExport, cleanTrim, clipSeconds, cutSeconds, formatClock, isTrimmed } from "@/lib/cut";
+import { type Cut, type CutClip, type CutExport, clipSeconds, cutSeconds, formatClock, isTrimmed } from "@/lib/cut";
 import { HdDialog } from "../galerie/HdDialog";
+import { ClipThumb, LiveEditor, type LiveEditorHandle } from "./LiveEditor";
 
 interface Task {
   cutId: string;
@@ -57,10 +58,10 @@ export default function SchnittPage() {
   const [saveState, setSaveState] = useState<"saved" | "dirty" | "saving" | "error">("saved");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [editKey, setEditKey] = useState<string | null>(null);
+  const [curKey, setCurKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [picker, setPicker] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const editor = useRef<LiveEditorHandle>(null);
   const [hdAsk, setHdAsk] = useState<string[] | null>(null);
   const [openExport, setOpenExport] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -147,15 +148,16 @@ export default function SchnittPage() {
       setExports(cut?.exports ?? []);
       setTask(cut ? (tasks[cut.id] ?? null) : null);
       setHd({});
-      setEditKey(null);
       setSaveState("saved");
       setNotice(null);
       if (cut) {
         saveLocal(LAST_KEY, { id: cut.id });
         refreshStatus(true);
+        // Längen fehlen noch (z. B. hinzugefügt, bevor ffmpeg da war) → einmal speichern, der Server trägt sie nach
+        if (cut.clips.some((c) => !c.duration)) changed();
       }
     },
-    [refreshStatus],
+    [refreshStatus, changed],
   );
 
   const load = useCallback(
@@ -239,7 +241,6 @@ export default function SchnittPage() {
 
   // --- Clips ---------------------------------------------------------------------------
   const patchClip = (key: string, patch: Partial<CutClip>) => setClipsNow(clipsRef.current.map((c) => (c.key === key ? { ...c, ...patch } : c)));
-  const trimClip = (c: CutClip, start: number, end: number | null) => patchClip(c.key, cleanTrim(start, end, c.duration));
   const moveClip = (from: number, to: number) => {
     const list = [...clipsRef.current];
     if (to < 0 || to >= list.length || from === to) return;
@@ -251,7 +252,7 @@ export default function SchnittPage() {
   // Ziehen am Griff (Maus und Finger): Die Zeile wandert sofort mit
   function startDrag(e: React.PointerEvent, key: string) {
     e.preventDefault();
-    setEditKey(null);
+    editor.current?.pause();
     setDragKey(key);
     const move = (ev: PointerEvent) => {
       const list = clipsRef.current;
@@ -377,6 +378,12 @@ export default function SchnittPage() {
 
       {id && (
         <>
+          {clips.length > 0 && (
+            <div className="sticky top-0 z-20 -mx-3 bg-bg px-3 pb-1" style={{ paddingTop: "env(safe-area-inset-top)" }}>
+              <LiveEditor ref={editor} clips={clips} thumbs={ffmpeg} onChange={setClipsNow} onCurrent={setCurKey} onDuration={(key, d) => patchClip(key, { duration: Math.round(d * 1000) / 1000 })} />
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2 px-1 text-sm">
             <span className="text-soft" data-testid="cut-summary">
               {clips.length} {clips.length === 1 ? "Clip" : "Clips"} · {formatClock(total.seconds)}
@@ -386,6 +393,11 @@ export default function SchnittPage() {
               {saveState === "saved" ? "gespeichert" : saveState === "saving" ? "speichert …" : saveState === "dirty" ? "geändert" : "nicht gespeichert"}
             </span>
           </div>
+          {clips.length > 0 && (
+            <p className="px-1 text-xs text-muted">
+              Timeline wischen = spulen · Clip antippen = hinspringen · lange drücken und ziehen = verschieben. Die Knöpfe darunter gelten für den Clip unter der weißen Linie.
+            </p>
+          )}
 
           <div className="space-y-1.5">
             {clips.map((c, i) => {
@@ -399,56 +411,39 @@ export default function SchnittPage() {
                     else rows.current.delete(c.key);
                   }}
                   data-testid="cut-clip"
-                  className={`card overflow-hidden ${dragKey === c.key ? "border-accent opacity-80" : ""}`}
+                  className={`card overflow-hidden ${dragKey === c.key ? "border-accent opacity-80" : c.key === curKey ? "border-accent" : ""}`}
                 >
                   <div className="flex items-center gap-2 p-1.5">
                     <button type="button" className="flex h-11 w-8 shrink-0 cursor-grab touch-none select-none items-center justify-center text-xl text-muted" style={{ WebkitTouchCallout: "none" }} onPointerDown={(e) => startDrag(e, c.key)} aria-label={`Clip ${i + 1} verschieben`}>
                       ⠿
                     </button>
-                    <span className="relative block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-bg">
-                      <video
-                        src={viewUrl(c) + `#t=${Math.max(0.1, c.start)}`}
-                        muted
-                        playsInline
-                        preload="metadata"
-                        className="h-full w-full object-cover"
-                        onLoadedMetadata={(e) => {
-                          const d = e.currentTarget.duration;
-                          if (!c.duration && Number.isFinite(d) && d > 0) patchClip(c.key, { duration: Math.round(d * 1000) / 1000 });
-                        }}
-                      />
-                      <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] leading-4">{i + 1}</span>
-                    </span>
-                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setEditKey(editKey === c.key ? null : c.key)}>
-                      <span className="block truncate text-sm font-medium">{c.label}</span>
-                      <span className="block truncate text-xs text-muted">
-                        {len === null ? "Länge unbekannt" : `${seconds(len)} s`}
-                        {isTrimmed(c) ? ` · gekürzt (${seconds(c.start)}–${c.end === null ? "Ende" : seconds(c.end)} s)` : ""}
-                        {state?.state === "ready" ? " · HD ✓" : state?.state === "pending" ? " · HD ⏳" : state?.state === "original" ? " · kein HD" : ""}
+                    <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left" onClick={() => editor.current?.jump(c.key)} aria-label={`Zu Clip ${i + 1} springen`}>
+                      <span className="relative block h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-bg">
+                        <ClipThumb clip={c} t={c.start} className="h-full w-full object-cover" onDuration={(d) => !c.duration && patchClip(c.key, { duration: Math.round(d * 1000) / 1000 })} />
+                        <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] leading-4">{i + 1}</span>
                       </span>
-                    </button>
-                    <button type="button" className={`btn min-h-10 px-2.5 text-sm ${editKey === c.key ? "btn-primary" : "btn-ghost"}`} onClick={() => setEditKey(editKey === c.key ? null : c.key)} aria-label={`Clip ${i + 1} kürzen`}>
-                      ✂
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{c.label}</span>
+                        <span className="block truncate text-xs text-muted" title={state?.state === "original" ? `Kein HD möglich: ${state.reason}` : undefined}>
+                          {len === null ? "Länge unbekannt" : `${seconds(len)} s`}
+                          {isTrimmed(c) ? ` · gekürzt (${seconds(c.start)}–${c.end === null ? "Ende" : seconds(c.end)} s)` : ""}
+                          {state?.state === "ready" ? " · HD ✓" : state?.state === "pending" ? " · HD ⏳" : state?.state === "original" ? " · kein HD" : ""}
+                        </span>
+                      </span>
                     </button>
                     <button type="button" className="btn btn-ghost min-h-10 px-2.5 text-sm" onClick={() => setClipsNow(clipsRef.current.filter((x) => x.key !== c.key))} aria-label={`Clip ${i + 1} entfernen`}>
                       ✕
                     </button>
                   </div>
-                  {editKey === c.key && <TrimEditor clip={c} index={i} count={clips.length} onTrim={(s, e) => trimClip(c, s, e)} onMove={(d) => moveClip(i, i + d)} onCopy={() => setClipsNow([...clipsRef.current.slice(0, i + 1), { ...c, key: newKey() }, ...clipsRef.current.slice(i + 1)])} reason={state?.state === "original" ? state.reason : undefined} />}
                 </div>
               );
             })}
           </div>
           {!clips.length && <p className="px-1 text-sm text-muted">Noch keine Clips. Unten „Clips hinzufügen“ – oder in der Galerie unter „Verwalten“ Videos auswählen und ✂️ tippen.</p>}
 
-          <div className="flex gap-2">
-            <button type="button" className="btn btn-ghost flex-1" onClick={() => setPicker(true)}>
-              + Clips hinzufügen
-            </button>
-            <button type="button" className="btn btn-ghost flex-1" disabled={!clips.length} onClick={() => setPreview(true)}>
-              ▶ Vorschau
-            </button>
-          </div>
+          <button type="button" className="btn btn-ghost w-full" onClick={() => setPicker(true)}>
+            + Clips hinzufügen
+          </button>
 
           {hdCount.known > 0 && clips.length > 0 && (
             <p className="px-1 text-xs text-muted" data-testid="hd-summary">
@@ -522,7 +517,6 @@ export default function SchnittPage() {
       )}
 
       {picker && <ClipPicker onClose={() => setPicker(false)} onAdd={addItems} />}
-      {preview && <Preview clips={clips} onClose={() => setPreview(false)} />}
       {hdAsk && (
         <HdDialog
           promptIds={hdAsk}
@@ -546,79 +540,6 @@ export default function SchnittPage() {
         />
       )}
     </main>
-  );
-}
-
-/** Aufgeklappte Zeile: Clip ansehen, Anfang/Ende an der aktuellen Stelle setzen, verschieben, doppeln */
-function TrimEditor({ clip, index, count, onTrim, onMove, onCopy, reason }: { clip: CutClip; index: number; count: number; onTrim: (start: number, end: number | null) => void; onMove: (delta: number) => void; onCopy: () => void; reason?: string }) {
-  const video = useRef<HTMLVideoElement>(null);
-  const at = () => Math.round((video.current?.currentTime ?? 0) * 100) / 100;
-  const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
-  return (
-    <div className="space-y-2 border-t border-line p-2">
-      <video ref={video} src={viewUrl(clip)} controls playsInline preload="metadata" className="max-h-72 w-full rounded-lg bg-black" />
-      <div className="flex gap-2">
-        <button type="button" className="btn btn-ghost min-h-10 flex-1 px-2 text-sm" onClick={() => onTrim(at(), clip.end)}>
-          Anfang hier
-        </button>
-        <button type="button" className="btn btn-ghost min-h-10 flex-1 px-2 text-sm" onClick={() => onTrim(clip.start, at())}>
-          Ende hier
-        </button>
-      </div>
-      <div className="flex items-center gap-2 text-sm">
-        <label className="flex flex-1 items-center gap-2 text-muted">
-          Von
-          <input
-            type="number"
-            inputMode="decimal"
-            className="input"
-            min={0}
-            step={0.1}
-            value={clip.start}
-            aria-label="Anfang in Sekunden"
-            onChange={(e) => {
-              const v = num(e.target.value);
-              if (v === null || Number.isFinite(v)) onTrim(v ?? 0, clip.end);
-            }}
-          />
-        </label>
-        <label className="flex flex-1 items-center gap-2 text-muted">
-          bis
-          <input
-            type="number"
-            inputMode="decimal"
-            className="input"
-            min={0}
-            step={0.1}
-            value={clip.end ?? ""}
-            placeholder={clip.duration ? `${Math.round(clip.duration * 10) / 10}` : "Ende"}
-            aria-label="Ende in Sekunden"
-            onChange={(e) => {
-              const v = num(e.target.value);
-              if (v === null || Number.isFinite(v)) onTrim(clip.start, v);
-            }}
-          />
-        </label>
-        <span className="text-muted">s</span>
-      </div>
-      <div className="flex gap-2">
-        <button type="button" className="btn btn-ghost min-h-10 flex-1 px-2 text-sm" disabled={index === 0} onClick={() => onMove(-1)}>
-          ↑ Nach oben
-        </button>
-        <button type="button" className="btn btn-ghost min-h-10 flex-1 px-2 text-sm" disabled={index === count - 1} onClick={() => onMove(1)}>
-          ↓ Nach unten
-        </button>
-        <button type="button" className="btn btn-ghost min-h-10 flex-1 px-2 text-sm" onClick={onCopy}>
-          Doppeln
-        </button>
-      </div>
-      {isTrimmed(clip) && (
-        <button type="button" className="text-sm text-accent underline" onClick={() => onTrim(0, null)}>
-          Kürzen zurücksetzen
-        </button>
-      )}
-      {reason && <p className="text-xs text-muted">Kein HD möglich: {reason}.</p>}
-    </div>
   );
 }
 
@@ -704,79 +625,6 @@ function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Vi
           {picked.length ? `${picked.length} ${picked.length === 1 ? "Clip" : "Clips"} hinzufügen` : "Clips antippen"}
         </button>
       </div>
-    </div>
-  );
-}
-
-/** Spielt die Clips nacheinander ab (mit dem Kürzen). Ein Videoelement für alle, damit iOS den Ton durchlässt. */
-function Preview({ clips, onClose }: { clips: CutClip[]; onClose: () => void }) {
-  const [i, setI] = useState(0);
-  const [ended, setEnded] = useState(false);
-  const video = useRef<HTMLVideoElement>(null);
-  const clip = clips[Math.min(i, clips.length - 1)];
-  const src = viewUrl(clip) + `#t=${clip.start}`;
-
-  useEffect(() => {
-    const v = video.current;
-    if (!v) return;
-    setEnded(false);
-    v.src = src;
-    v.load();
-    v.play().catch(() => {});
-  }, [src, i]);
-
-  const restart = () => {
-    const v = video.current;
-    if (i !== 0) return setI(0);
-    if (!v) return;
-    v.currentTime = clip.start;
-    v.play().catch(() => {});
-    setEnded(false);
-  };
-  const go = (n: number) => {
-    if (n >= clips.length) {
-      video.current?.pause();
-      setEnded(true);
-    } else setI(Math.max(0, n));
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black" role="dialog" aria-modal="true" aria-label="Vorschau" style={{ paddingTop: "env(safe-area-inset-top)", paddingBottom: "env(safe-area-inset-bottom)" }}>
-      <div className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
-        <span className="min-w-0 truncate" data-testid="preview-pos">
-          Clip {Math.min(i, clips.length - 1) + 1} / {clips.length} · {clip.label}
-        </span>
-        <button type="button" className="btn btn-ghost min-h-10 px-3 text-sm" onClick={onClose}>
-          Schließen
-        </button>
-      </div>
-      <div className="flex min-h-0 flex-1 items-center justify-center">
-        <video
-          ref={video}
-          controls
-          playsInline
-          className="max-h-full max-w-full"
-          onEnded={() => go(i + 1)}
-          onTimeUpdate={(e) => {
-            if (clip.end !== null && e.currentTarget.currentTime >= clip.end && !e.currentTarget.paused) go(i + 1);
-          }}
-        />
-      </div>
-      <div className="flex items-center gap-2 p-3">
-        <button type="button" className="btn btn-ghost flex-1" disabled={i === 0} onClick={() => go(i - 1)}>
-          ◀ Zurück
-        </button>
-        {ended ? (
-          <button type="button" className="btn btn-primary flex-1" onClick={restart}>
-            Von vorn
-          </button>
-        ) : (
-          <button type="button" className="btn btn-ghost flex-1" disabled={i >= clips.length - 1} onClick={() => go(i + 1)}>
-            Weiter ▶
-          </button>
-        )}
-      </div>
-      <p className="px-3 pb-2 text-center text-xs text-muted">Zwischen den Clips lädt die Vorschau kurz nach – im fertigen Video sind die Übergänge nahtlos.</p>
     </div>
   );
 }

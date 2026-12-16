@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -86,13 +86,13 @@ describe.skipIf(!hasFfmpeg)("Schnitt zusammensetzen (ffmpeg)", () => {
 
     // Reihenfolge ändern: die schon gerechneten Abschnitte werden wiederverwendet
     const cache = path.join(root, "data", "cut-cache");
-    const before = readdirSync(cache).sort();
+    const before = readdirSync(cache).filter((n) => n.startsWith("seg_")).sort();
     expect(before).toHaveLength(4);
     await cuts.saveCut({ id: cut.id, clips: [...(await cuts.getCut(cut.id))!.clips].reverse() });
     await cuts.startExport(cut.id);
     const t2 = await finish(cut.id);
     expect(t2.error).toBeUndefined();
-    expect(readdirSync(cache).sort()).toEqual(before);
+    expect(readdirSync(cache).filter((n) => n.startsWith("seg_")).sort()).toEqual(before);
     expect((await cuts.getCut(cut.id))!.exports).toHaveLength(2);
   }, 120_000);
 
@@ -104,6 +104,16 @@ describe.skipIf(!hasFfmpeg)("Schnitt zusammensetzen (ffmpeg)", () => {
     expect(t.error).toContain("Clip 2");
     const empty = await cuts.saveCut({ name: "Leer" });
     await expect(cuts.startExport(empty.id)).rejects.toThrow("leer");
+  }, 60_000);
+
+  it("Vorschaubild für die Timeline: kleines JPEG, zwischengespeichert, auch hinter dem Clip-Ende", async () => {
+    const file = await cuts.clipThumb("video/t", "b.mp4", 1);
+    expect(file).toMatch(/th_[0-9a-f]+\.jpg$/);
+    expect(readFileSync(file!).subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+    expect(await cuts.clipThumb("video/t", "b.mp4", 1.04)).toBe(file);
+    expect(await cuts.clipThumb("video/t", "b.mp4", 99)).toMatch(/\.jpg$/);
+    expect(await cuts.clipThumb("video/t", "weg.mp4", 0)).toBeNull();
+    expect(await cuts.clipThumb("../x", "b.mp4", 0)).toBeNull();
   }, 60_000);
 
   it("anhängen, HD-Stand ohne HD-Fassungen und löschen", async () => {

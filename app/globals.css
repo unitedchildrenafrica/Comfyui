@@ -75,3 +75,11 @@ body {
   left: var(--notes-w, 0px);
   bottom: calc(3.75rem + env(safe-area-inset-bottom));
 }
+
+/* Schnitt-Timeline: waagerecht scrollen ohne sichtbaren Balken */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
