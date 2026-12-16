@@ -320,6 +320,15 @@ Der Bild-Modus hat eine **eigene Auflösung**, Standard **nativ 1080p** (1920×1
 - **Weg „Neu in voller Auflösung“:** gleicher Seed direkt in der hohen Auflösung. Das ergibt einen **anderen Take** – der Seed gilt nur für eine Auflösung – und dauert deutlich länger; H3 ist auf ca. 1 Megapixel trainiert.
 - **Pod:** Vorgeschlagen wird ein Video-Pod, der gerade keine normalen Jobs bekommt (der zweite Video-Pod), sonst der Bilder-Pod, wenn er Videos kann, sonst der Video-Pod. Modelle werden wie bei „Gelöschte Sets neu generieren“ auf die Namen des Ziel-Pods umgesetzt, Referenzen aus der Server-Kopie nachgeladen. Fehlt einem Clip dort ein Modell oder eine Referenz, wird nur er ausgelassen.
 
+### Batch auf beide Pods verteilen
+
+Im Server-Modus mit zwei (oder mehr) passenden Pods erscheint im **Batch**-Modus von Bild und Video der Schalter **„Auf beide Pods verteilen“** (die Wahl wird je Seite gemerkt). Normalerweise laufen alle Bilder auf dem Bild-Pod und alle Videos auf dem Video-Pod; mit dem Schalter geht jeder Job des Batches an den Pod mit der **kürzeren Schlange** (schon wartende Jobs zählen mit) – bei zwei freien Pods also abwechselnd, jeder bekommt die Hälfte.
+
+- **Passend** ist ein Pod, der verbunden ist, für die Aufgabe eingerichtet wurde (`alles`, bzw. `bilder` für Bilder / `video` für Videos) und unter Setup → Pods nicht von Hand auf die andere Aufgabe festgelegt ist.
+- Vor dem Start prüft der Server **je Pod** die Modelle und LoRAs des Batches und lädt bei Videos die Referenzen hoch. Fehlt einem Pod etwas oder antwortet er nicht, bekommt er nichts und der andere übernimmt alles – die Meldung nach dem Abschicken nennt den Grund („pod-b hat nichts bekommen: Modell fehlt …“). Kann keiner, startet gar nichts.
+- Nach dem Abschicken steht da, wer wie viel bekommen hat („Verteilt: 20 auf pod-a · 20 auf pod-b“). Fortschritt, Abbrechen und Galerie funktionieren wie bei jedem Batch – der Batch bleibt einer.
+- Einzelne Jobs, „In HD“ und Animationen werden nicht verteilt.
+
 ### Schnitt: Clips sortieren, kürzen und exportieren
 
 **Galerie → ✂️ Schnitt** (oder Galerie → Verwalten → Videos antippen → ✂️). Ein Schnitt ist eine gespeicherte Liste von Clips; es kann beliebig viele geben (`DATA_DIR/cuts.json`).
@@ -353,6 +362,7 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] H3 Bild-Modus: VRAM/Zeit bei 1080p auf der 4090
 - [x] In HD neu erstellen: läuft auf dem ersten und dem zweiten Pod (vom Nutzer bestätigt)
 - [ ] Schnitt: erster Export und erster HD-Schnitt auf dem echten Server (bisher gegen die Attrappe und mit lokalem ffmpeg getestet) – Dauer des Neu-Kodierens bei 1080p auf der Server-CPU, Ton/Übergänge im fertigen Video, Ziehen am iPhone
+- [ ] „Auf beide Pods verteilen“ mit zwei echten Pods (bisher mit zwei Attrappen im Server-Modus getestet): gleiche Modelle/LoRAs auf beiden, Tempo, wenn ein Pod nebenbei Videos rechnet
 - [ ] Schnitt, einzelne Clips: am iPhone prüfen – „📲 Aufs Handy sichern“ (Teilen-Menü mit mehreren Videos, Speicherbedarf bei vielen Clips) und der ZIP-Download; Export einzelner Clips im Server-Modus (bisher im Pod-Modus gegen die Attrappe getestet)
 - [ ] Schnitt live: am iPhone prüfen – läuft der Ton über die Clip-Grenzen weiter (iOS erlaubt Ton je Videoelement erst nach einem Tippen; sonst hält die Wiedergabe an der Grenze einmal an), Wischen/lange Drücken in der Timeline, Ladezeit der Vorschaubilder bei langen Schnitten
 - [ ] H3: lightx2v-Turbo-LoRAs (4/8 Schritte), Video-VAE `int8_convrot` (Tempo, Bildqualität) und „Referenzbilder in voller Auflösung“ (VRAM, Zeit)

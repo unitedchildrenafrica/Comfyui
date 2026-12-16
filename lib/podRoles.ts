@@ -60,6 +60,35 @@ export function assignRoles(pods: PodInfo[], now = Date.now()): { bild: string |
   return { bild: bild?.id ?? null, video: video?.id ?? null };
 }
 
+/**
+ * Pods, auf die sich ein Batch einer Rolle verteilen lässt („auf beide Pods verteilen“): verbunden,
+ * passend eingerichtet (ein reiner Bilder-Pod bekommt keine Videos und umgekehrt) und nicht von Hand
+ * auf die andere Rolle festgelegt. Der Pod, der die Rolle ohnehin hat, steht vorn.
+ */
+export function spreadPods(pods: PodInfo[], role: PodRole, now = Date.now()): string[] {
+  const main = assignRoles(pods, now)[role];
+  const other: PodRole = role === "bild" ? "video" : "bild";
+  const fits = (p: PodInfo) => p.kind === "alles" || p.kind === (role === "bild" ? "bilder" : "video");
+  const ids = pods
+    .filter((p) => isOnline(p, now) && (p.id === main || (fits(p) && p.pin !== other)))
+    .sort((a, b) => Number(b.id === main) - Number(a.id === main) || a.registeredAt - b.registeredAt || a.id.localeCompare(b.id))
+    .map((p) => p.id);
+  return [...new Set(ids)];
+}
+
+/**
+ * Nächster Pod für einen Job: der mit der kürzesten Schlange (schon wartende + in diesem Batch
+ * zugeteilte Jobs). Bei Gleichstand der vordere in der Liste. null = keiner übrig.
+ */
+export function leastLoaded<T extends { load: number; queued: number; dead?: string }>(lanes: T[]): T | null {
+  let best: T | null = null;
+  for (const l of lanes) {
+    if (l.dead) continue;
+    if (!best || l.load + l.queued < best.load + best.queued) best = l;
+  }
+  return best;
+}
+
 /** Kennung aus der Anmeldung: nur harmlose Zeichen, sonst „legacy“ (alte Pods ohne Kennung) */
 export function cleanPodId(v: unknown): string {
   return typeof v === "string" && /^[\w.-]{1,64}$/.test(v) ? v : "legacy";

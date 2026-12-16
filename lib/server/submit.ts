@@ -14,7 +14,9 @@ import { getClientId, registerPromptNodes } from "./events";
 import { ensureRefsOnPod } from "./refs";
 import { refLimitError } from "../h3refs";
 import { getAppSettings, saveBatch, saveJob } from "./store";
-import { currentPod, serverMode, withPod, withRole } from "./podLink";
+import { currentPod, getPods, podFor, serverMode, withPod, withRole } from "./podLink";
+import { type PodRole, leastLoaded, spreadPods } from "../podRoles";
+import { getQueue } from "./history";
 import { HD_DENOISE, HD_FOLDER, HD_UPSCALE_NODE, type HdMethod, hdPlan, hdScale, hdSettings, pickUpscaleModel } from "../hd";
 import { type ModelLists, jobFolder, remapJobModels, uniqueModels } from "../restore";
 
@@ -49,15 +51,110 @@ export interface SubmitResult {
   promptIds: string[];
   seeds: number[];
   failed: { name: string; error: string; node_errors?: unknown }[];
+  /** „Auf beide Pods verteilen“: wie viele Jobs auf welchem Pod gelandet sind und welcher Pod warum ausfiel */
+  spread?: { pods: { id: string; jobs: number }[]; skipped: { id: string; reason: string }[] };
 }
+
+// --- Auf mehrere Pods verteilen ---------------------------------------------------------------
+
+/** Ein Pod, der Jobs dieses Batches bekommt, samt dem, was vorab von ihm geholt wurde */
+interface Lane<P> {
+  podId: string | null | undefined;
+  run: <T>(fn: () => Promise<T>) => Promise<T>;
+  prep: P;
+  /** Jobs, die schon vorher in seiner Warteschlange standen */
+  load: number;
+  /** Jobs aus diesem Batch */
+  queued: number;
+  /** fiel beim ersten Job aus (Grund) */
+  dead?: string;
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/** Beim Verteilen konnte kein einziger Pod den Batch annehmen */
+export class SpreadError extends Error {
+  constructor(public skipped: { id: string; reason: string }[]) {
+    super(`Kein Pod kann diesen Batch annehmen – ${skipped.map((s) => `${s.id}: ${s.reason}`).join("; ")}`);
+  }
+}
+
+/**
+ * Pods für einen Batch öffnen. Ohne „verteilen“ (oder im Pod-Modus) genau einer – der Pod der Rolle,
+ * wie bisher. Mit „verteilen“ alle passenden Pods; prepare(strict) läuft je Pod in dessen Kontext
+ * (Modelle prüfen, Referenzen hochladen …). Ein Pod, bei dem das scheitert, fällt mit Grund heraus –
+ * nur wenn keiner übrig bleibt, gibt es den Fehler des ersten.
+ */
+async function openLanes<P>(role: PodRole, spread: boolean, prepare: (strict: boolean) => Promise<P>): Promise<{ lanes: Lane<P>[]; skipped: { id: string; reason: string }[] }> {
+  if (!serverMode()) return { lanes: [{ podId: undefined, run: (fn) => fn(), prep: await prepare(false), load: 0, queued: 0 }], skipped: [] };
+  const ids = spread ? spreadPods(getPods(), role) : [];
+  if (ids.length < 2) {
+    const id = podFor(role)?.id ?? null;
+    const run: Lane<P>["run"] = (fn) => withPod(id, fn);
+    return { lanes: [{ podId: id, run, prep: await run(() => prepare(false)), load: 0, queued: 0 }], skipped: [] };
+  }
+  const queue = await getQueue().catch(() => null);
+  const waiting = (id: string) => (queue ? [...queue.running, ...queue.pending].filter((e) => e.podId === id).length : 0);
+  const lanes: Lane<P>[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+  await Promise.all(
+    ids.map(async (id, order) => {
+      const run: Lane<P>["run"] = (fn) => withPod(id, fn);
+      try {
+        lanes[order] = { podId: id, run, prep: await run(() => prepare(true)), load: waiting(id), queued: 0 };
+      } catch (err) {
+        skipped.push({ id, reason: errorText(err) });
+      }
+    }),
+  );
+  const open = lanes.filter(Boolean);
+  if (!open.length) throw new SpreadError(skipped.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)));
+  return { lanes: open, skipped };
+}
+
+/**
+ * Jobs der Reihe nach einreihen, jeden auf dem Pod mit der kürzesten Schlange. Lehnt ein Pod gleich
+ * seinen ersten Job ab (Modell fehlt, nicht erreichbar), fällt er heraus und der Job geht an den
+ * nächsten. Scheitert schon der allererste Job überall, scheitern alle → Fehler (wie ohne Verteilen).
+ */
+async function queueOnLanes<P>(lanes: Lane<P>[], names: string[], result: SubmitResult, each: (index: number, lane: Lane<P>) => Promise<void>) {
+  for (let index = 0; index < names.length; index++) {
+    for (;;) {
+      const lane = leastLoaded(lanes)!;
+      try {
+        await lane.run(() => each(index, lane));
+        lane.queued++;
+        break;
+      } catch (err) {
+        const rejected = err instanceof ComfyPromptError || err instanceof ComfyUnavailableError;
+        if (rejected && lane.queued === 0 && lanes.filter((l) => !l.dead).length > 1) {
+          lane.dead = errorText(err);
+          continue;
+        }
+        if (index === 0) throw err;
+        result.failed.push({ name: names[index], error: errorText(err), node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined });
+        break;
+      }
+    }
+  }
+}
+
+function spreadSummary<P>(lanes: Lane<P>[], skipped: { id: string; reason: string }[]): SubmitResult["spread"] {
+  return {
+    pods: lanes.filter((l) => l.queued > 0).map((l) => ({ id: String(l.podId), jobs: l.queued })),
+    skipped: [...skipped, ...lanes.filter((l) => l.dead).map((l) => ({ id: String(l.podId), reason: l.dead! }))],
+  };
+}
+
+const missingText = (missing: { name: string }[]) => `Modell fehlt auf diesem Pod: ${uniqueModels(missing as Parameters<typeof uniqueModels>[0]).map((m) => m.name).join(", ")}`;
 
 /**
  * Stellt ALLE Blöcke sofort serverseitig in die ComfyUI-Queue. Dadurch läuft der
  * Batch weiter, auch wenn das Handy gesperrt oder der Tab zu ist.
+ * spread: Batch auf alle passenden Pods verteilen (Server-Modus, ab zwei Pods) statt nur auf den Bild-Pod.
  */
-export function submitImageJobs(input: ImageSettings): Promise<SubmitResult> {
-  // Bilder auf den Bild-Pod (bei nur einem Pod: der eine)
-  return withRole("bild", () => submitImageJobsHere(input));
+export function submitImageJobs(input: ImageSettings, opts: { spread?: boolean } = {}): Promise<SubmitResult> {
+  return submitImageJobsOn(input, !!opts.spread);
 }
 
 export class PreflightError extends Error {
@@ -79,22 +176,49 @@ async function assertKrea2Ready(s: ImageSettings) {
   if (problems.length) throw new PreflightError(problems);
 }
 
-async function submitImageJobsHere(input: ImageSettings): Promise<SubmitResult> {
+/** Modelllisten des Pods im aktuellen Kontext (was Bild-Jobs brauchen) */
+async function imageListsHere(): Promise<ModelLists> {
+  const [ckpt, lora, vae, up, unet, clip] = await Promise.all(["CheckpointLoaderSimple", "LoraLoader", "VAELoader", "UpscaleModelLoader", "UNETLoader", "CLIPLoader"].map((n) => getNodeInfo(n)));
+  if (!ckpt && !unet) throw new ComfyUnavailableError(undefined, "Pod antwortet nicht");
+  return {
+    bild: {
+      checkpoint: comboValues(ckpt, "ckpt_name"),
+      lora: comboValues(lora, "lora_name"),
+      vae: comboValues(vae, "vae_name"),
+      upscaler: comboValues(up, "model_name"),
+      unet: comboValues(unet, "unet_name"),
+      text_encoder: comboValues(clip, "clip_name"),
+    },
+    video: {},
+  };
+}
+
+async function submitImageJobsOn(input: ImageSettings, spread: boolean): Promise<SubmitResult> {
   const app = await getAppSettings();
-  const settings = { ...input, folder: input.folder.trim() || app.folders[input.generator] };
-  const items = promptItems(settings, app.defaultNegative);
+  const base = { ...input, folder: input.folder.trim() || app.folders[input.generator] };
+  const items = promptItems(base, app.defaultNegative);
   const clientId = getClientId();
 
-  const shiftNode = await imageShiftNode(settings);
-
-  if (settings.generator === "krea2") await assertKrea2Ready(settings);
-  const detailer = await imageDetailer(settings);
+  // Je Pod: Modelle (beim Verteilen geprüft und auf dessen Dateinamen umgestellt), Shift-Node, ADetailer
+  const { lanes, skipped } = await openLanes("bild", spread && items.length > 1, async (strict) => {
+    let settings = base;
+    if (strict) {
+      const r = remapJobModels({ kind: "image", settings: base } as JobRecord & { settings: ImageSettings }, await imageListsHere());
+      if (r.missing.length) throw new Error(missingText(r.missing));
+      settings = r.settings;
+    }
+    const shiftNode = await imageShiftNode(settings);
+    if (settings.generator === "krea2") await assertKrea2Ready(settings);
+    const detailer = await imageDetailer(settings);
+    return { settings, shiftNode, detailer };
+  });
 
   const batchId = randomUUID().replace(/-/g, "").slice(0, 16);
   const result: SubmitResult = { batchId, promptIds: [], seeds: [], failed: [] };
-  const jobSettings: ImageSettings = { ...settings, batchText: "" };
 
-  for (const [index, prompt] of items.entries()) {
+  await queueOnLanes(lanes, items.map((p) => p.name), result, async (index, lane) => {
+    const prompt = items[index];
+    const { settings, shiftNode, detailer } = lane.prep;
     const seed = settings.seed ?? randomSeed();
     const input = { settings, prompt, seed };
     const wf =
@@ -103,47 +227,38 @@ async function submitImageJobsHere(input: ImageSettings): Promise<SubmitResult> 
         : settings.generator === "anima"
           ? buildAnima(input, { shiftNode, detailer })
           : buildWai(input, { detailer });
-    try {
-      const promptId = await queuePrompt(wf, clientId);
-      registerPromptNodes(promptId, wf);
-      result.promptIds.push(promptId);
-      result.seeds.push(seed);
-      const job: JobRecord = {
-        promptId,
-        podId: podHere(),
-        kind: "image",
-        generator: settings.generator,
-        // Den Prompt hat jeder Job selbst – den ganzen Batch-Text nicht in jede Job-Datei kopieren
-        // (200 Prompts × 200 Jobs wären sonst Dutzende MB pro Batch)
-        settings: jobSettings,
-        prompt,
-        seed,
-        batchId: items.length > 1 ? batchId : undefined,
-        index,
-        label: prompt.name,
-        createdAt: Date.now(),
-      };
-      await saveJob(job);
-    } catch (err) {
-      // Scheitert schon der erste Job (z. B. fehlende Modelldatei), scheitern alle → abbrechen
-      if (index === 0) throw err;
-      result.failed.push({
-        name: prompt.name,
-        error: err instanceof Error ? err.message : String(err),
-        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
-      });
-    }
-  }
+    const promptId = await queuePrompt(wf, clientId);
+    registerPromptNodes(promptId, wf);
+    result.promptIds.push(promptId);
+    result.seeds.push(seed);
+    const job: JobRecord = {
+      promptId,
+      podId: podHere(),
+      kind: "image",
+      generator: settings.generator,
+      // Den Prompt hat jeder Job selbst – den ganzen Batch-Text nicht in jede Job-Datei kopieren
+      // (200 Prompts × 200 Jobs wären sonst Dutzende MB pro Batch)
+      settings: { ...settings, batchText: "" },
+      prompt,
+      seed,
+      batchId: items.length > 1 ? batchId : undefined,
+      index,
+      label: prompt.name,
+      createdAt: Date.now(),
+    };
+    await saveJob(job);
+  });
 
   if (items.length > 1) {
     await saveBatch({
       id: batchId,
-      generator: settings.generator,
+      generator: base.generator,
       promptIds: result.promptIds,
       total: items.length,
       createdAt: Date.now(),
     });
   }
+  if (lanes.length + skipped.length > 1) result.spread = spreadSummary(lanes, skipped);
   return result;
 }
 
@@ -179,11 +294,11 @@ async function submitVideoJobHere(input: H3Settings) {
  * auch wenn das Handy gesperrt ist. Alle Clips teilen die Einstellungen; die Referenzen kommen aus
  * dem Ref-Tab des Clips („Ref-Tab 3“ über „Clip 35“), sonst aus dem gewählten Tab.
  */
-export function submitVideoBatch(settings: H3Settings): Promise<SubmitResult> {
-  return withRole("video", () => submitVideoBatchHere(settings));
+export function submitVideoBatch(settings: H3Settings, opts: { spread?: boolean } = {}): Promise<SubmitResult> {
+  return submitVideoBatchOn(settings, !!opts.spread);
 }
 
-async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult> {
+async function submitVideoBatchOn(settings: H3Settings, spread: boolean): Promise<SubmitResult> {
   const { items, errors } = parseVideoBatch(settings.batchText ?? "", {
     mode: settings.mode,
     noDialogue: settings.noDialogue,
@@ -198,47 +313,54 @@ async function submitVideoBatchHere(settings: H3Settings): Promise<SubmitResult>
   if (!items.length) throw new BatchParseError([{ block: 0, message: "Keine Prompts gefunden" }]);
   const limit = settings.refTabs ? null : refLimitError(settings.refs ?? []);
   if (limit) throw new BatchParseError([{ block: 0, message: limit }]);
-  // Refs aller benutzten Tabs vorab auf den Pod – fehlt eine, startet gar nichts (statt nachts abzubrechen)
-  await ensureRefsOnPod(items.flatMap((it) => it.refs ?? settings.refs ?? []));
   const clientId = getClientId();
+
+  // Je Pod: Modelle (beim Verteilen geprüft – ein fehlendes LoRA fiele sonst erst beim Rechnen auf)
+  // und die Refs aller benutzten Tabs vorab hochladen – fehlt eine, startet gar nichts (statt nachts abzubrechen)
+  const { lanes, skipped } = await openLanes("video", spread && items.length > 1, async (strict) => {
+    let base = settings;
+    if (strict) {
+      const lists = await videoListsHere();
+      if (!lists.video.unet?.length) throw new ComfyUnavailableError(undefined, "Pod antwortet nicht oder hat keine Video-Modelle");
+      const r = remapJobModels({ kind: "video", settings } as JobRecord & { settings: H3Settings }, lists);
+      if (r.missing.length) throw new Error(missingText(r.missing));
+      base = r.settings;
+    }
+    await ensureRefsOnPod(items.flatMap((it) => it.refs ?? settings.refs ?? []));
+    return { settings: base };
+  });
+
   const batchId = randomUUID().replace(/-/g, "").slice(0, 16);
   const result: SubmitResult = { batchId, promptIds: [], seeds: [], failed: [] };
+  const nameOf = (index: number) => items[index].name || `Clip ${index + 1}`;
 
-  for (const [index, item] of items.entries()) {
-    const itemSettings = settingsForItem(settings, item);
+  await queueOnLanes(lanes, items.map((_, i) => nameOf(i)), result, async (index, lane) => {
+    const item = items[index];
+    const itemSettings = settingsForItem(lane.prep.settings, item);
     const seed = settings.seed ?? randomSeed();
     const wf = buildH3({ settings: itemSettings, seed });
-    const name = item.name || `Clip ${index + 1}`;
-    try {
-      const promptId = await queuePrompt(wf, clientId);
-      registerPromptNodes(promptId, wf);
-      result.promptIds.push(promptId);
-      result.seeds.push(seed);
-      await saveJob({
-        promptId,
-        podId: podHere(),
-        kind: itemSettings.still ? "image" : "video",
-        generator: "h3",
-        settings: itemSettings,
-        seed,
-        batchId: items.length > 1 ? batchId : undefined,
-        index,
-        label: item.name || item.preview.slice(0, 60) || name,
-        createdAt: Date.now(),
-      });
-    } catch (err) {
-      if (index === 0) throw err;
-      result.failed.push({
-        name,
-        error: err instanceof Error ? err.message : String(err),
-        node_errors: err instanceof ComfyPromptError ? err.details.node_errors : undefined,
-      });
-    }
-  }
+    const promptId = await queuePrompt(wf, clientId);
+    registerPromptNodes(promptId, wf);
+    result.promptIds.push(promptId);
+    result.seeds.push(seed);
+    await saveJob({
+      promptId,
+      podId: podHere(),
+      kind: itemSettings.still ? "image" : "video",
+      generator: "h3",
+      settings: itemSettings,
+      seed,
+      batchId: items.length > 1 ? batchId : undefined,
+      index,
+      label: item.name || item.preview.slice(0, 60) || nameOf(index),
+      createdAt: Date.now(),
+    });
+  });
 
   if (items.length > 1) {
     await saveBatch({ id: batchId, generator: "h3", promptIds: result.promptIds, total: items.length, createdAt: Date.now() });
   }
+  if (lanes.length + skipped.length > 1) result.spread = spreadSummary(lanes, skipped);
   return result;
 }
 

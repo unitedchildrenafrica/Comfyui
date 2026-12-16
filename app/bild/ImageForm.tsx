@@ -8,6 +8,7 @@ import { PasteButton } from "@/components/PasteButton";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import { useOptions } from "@/hooks/useOptions";
+import { SpreadInfo, type SpreadResult, SpreadToggle, useSpread } from "@/components/SpreadToggle";
 import { parseBatch, type BatchError } from "@/lib/batch";
 import { roundTo, scaledSize } from "@/lib/builders/common";
 import { APPLY_EVENT, takePendingCharacter } from "@/lib/characterTools";
@@ -55,6 +56,8 @@ export function ImageForm() {
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [lastSeed, setLastSeed] = useState<number | null>(null);
   const [failedInfo, setFailedInfo] = useState<string[]>([]);
+  const spread = useSpread("bild");
+  const [spreadInfo, setSpreadInfo] = useState<SpreadResult | null>(null);
 
   const s = all[generator];
   const set = (patch: Partial<ImageSettings>) => setAll((a) => ({ ...a, [generator]: { ...a[generator], ...patch } }));
@@ -176,11 +179,13 @@ export function ImageForm() {
     setSubmitting(true);
     setSubmitError(null);
     setFailedInfo([]);
+    setSpreadInfo(null);
     try {
-      const res = await api<{ batchId: string; promptIds: string[]; seeds: number[]; failed: { name: string; error: string }[] }>("/api/generate/image", {
+      const res = await api<{ batchId: string; promptIds: string[]; seeds: number[]; failed: { name: string; error: string }[]; spread?: SpreadResult }>("/api/generate/image", {
         method: "POST",
-        json: { settings: s },
+        json: { settings: s, spread: spread.active },
       });
+      setSpreadInfo(res.spread ?? null);
       setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: "image" });
       if (res.seeds.length) setLastSeed(res.seeds[res.seeds.length - 1]);
       setFailedInfo(res.failed.map((f) => `${f.name}: ${f.error}`));
@@ -318,6 +323,7 @@ export function ImageForm() {
                 Embeddings im Batch-Text: einfach <code>embedding:name</code> in die positive:- oder negative:-Zeile schreiben, z. B. <code>embedding:{o?.embeddings[0]}</code>.
               </p>
             )}
+            <SpreadToggle spread={spread} jobs={jobCount} what="Jobs" />
             {batch && batch.ignoredNegatives > 0 && (
               <p className="text-xs text-amber-300">
                 Hinweis: {batch.ignoredNegatives} {batch.ignoredNegatives === 1 ? "Block hat" : "Blöcke haben"} eine negative:-Zeile – Negativ-Prompts werden bei Krea 2 ignoriert.
@@ -570,6 +576,7 @@ export function ImageForm() {
           {submitError.nodeErrors && <NodeErrors errors={submitError.nodeErrors} />}
         </ErrorBox>
       )}
+      <SpreadInfo result={spreadInfo} />
       {failedInfo.length > 0 && (
         <WarnBox>
           {failedInfo.length} Jobs konnten nicht eingereiht werden:

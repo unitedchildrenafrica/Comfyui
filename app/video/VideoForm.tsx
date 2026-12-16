@@ -9,6 +9,7 @@ import { PasteButton } from "@/components/PasteButton";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import { useOptions } from "@/hooks/useOptions";
+import { SpreadInfo, type SpreadResult, SpreadToggle, useSpread } from "@/components/SpreadToggle";
 import { H3_MAX_LORAS, h3PromptText } from "@/lib/builders/h3";
 import { api, ApiError, loadLocal, saveLocal } from "@/lib/client";
 import { H3_RESOLUTIONS, H3_STILL_DEFAULT, H3_STILL_RESOLUTIONS, H3_VAE_DEFAULT, defaultH3Settings, h3DitFallback } from "@/lib/defaults";
@@ -39,6 +40,8 @@ export function VideoForm() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{ message: string; nodeErrors?: Record<string, unknown>; comfyDown?: boolean; batchErrors?: { block: number; message: string }[] } | null>(null);
   const [failedInfo, setFailedInfo] = useState<string[]>([]);
+  const spread = useSpread("video");
+  const [spreadInfo, setSpreadInfo] = useState<SpreadResult | null>(null);
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [pasteInfo, setPasteInfo] = useState<string | null>(null);
   const [jobRefs, setJobRefs] = useState<H3Ref[] | null>(null);
@@ -219,9 +222,11 @@ export function VideoForm() {
     setSubmitError(null);
     try {
       setFailedInfo([]);
-      const res = await api<{ promptIds: string[]; seeds: number[]; batchId?: string; failed?: { name: string; error: string }[] }>("/api/generate/video", {
+      setSpreadInfo(null);
+      const res = await api<{ promptIds: string[]; seeds: number[]; batchId?: string; failed?: { name: string; error: string }[]; spread?: SpreadResult }>("/api/generate/video", {
         method: "POST",
         json: {
+          spread: spread.active,
           settings: {
             ...s,
             ...(s.still ? { stillWidth: stillW, stillHeight: stillH } : {}),
@@ -238,6 +243,7 @@ export function VideoForm() {
       setSubmitted({ promptIds: res.promptIds, seeds: res.seeds, batchId: res.batchId, kind: s.still ? "image" : "video" });
       if (res.seeds.length) setLastSeed(res.seeds[res.seeds.length - 1]);
       setFailedInfo((res.failed ?? []).map((f) => `${f.name}: ${f.error}`));
+      setSpreadInfo(res.spread ?? null);
     } catch (err) {
       const e = err as ApiError;
       setSubmitError({
@@ -400,6 +406,7 @@ export function VideoForm() {
                 onChange={(e) => set({ batchText: e.target.value })}
               />
             </Field>
+            <SpreadToggle spread={spread} jobs={batch?.items.length ?? 0} what="Clips" />
             {batch && (batch.items.length > 0 || batch.errors.length > 0) && (
               <div className="space-y-2">
                 <p className="text-sm font-medium">
@@ -708,6 +715,7 @@ export function VideoForm() {
           )}
         </ErrorBox>
       )}
+      <SpreadInfo result={spreadInfo} />
       {failedInfo.length > 0 && (
         <WarnBox>
           Nicht eingereiht: {failedInfo.join(" · ")}

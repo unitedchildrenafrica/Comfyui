@@ -3,6 +3,7 @@ import { clearNodeInfoCache } from "@/lib/server/comfy";
 import { getLiveState } from "@/lib/server/events";
 import { badRequest } from "@/lib/server/http";
 import { getPodLink, getPods, podOnline, podRoles, removePod, serverMode, setPodPin } from "@/lib/server/podLink";
+import { spreadPods } from "@/lib/podRoles";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,8 @@ export function GET() {
     serverMode: serverMode(),
     pods,
     roles,
+    // Pods, auf die sich ein Batch verteilen lässt („auf beide Pods verteilen“) – ab zwei gibt es den Schalter
+    spread: serverMode() ? { bild: spreadPods(getPods(), "bild"), video: spreadPods(getPods(), "video") } : { bild: [], video: [] },
     // für ältere Anzeigen: „der“ Pod
     link,
     online: serverMode() ? podOnline(link) : true,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type PodInfo, assignRoles, cleanPodId, toKind } from "@/lib/podRoles";
+import { type PodInfo, assignRoles, cleanPodId, leastLoaded, spreadPods, toKind } from "@/lib/podRoles";
 
 const now = 1_000_000_000;
 const pod = (id: string, kind: PodInfo["kind"], extra: Partial<PodInfo> = {}): PodInfo => ({
@@ -104,5 +104,60 @@ describe("Auto-Löschen im Lebenszeichen", async () => {
     expect(autoDeleteText({ enabled: false, at: null, limitMs: null }, now)).toBe("Auto-Löschen ist aus.");
     expect(autoDeleteText({ enabled: false, at: null, limitMs: null, reason: "kein Vast-Schlüssel" }, now)).toBe("Auto-Löschen ist aus (kein Vast-Schlüssel).");
     expect(autoDeleteText(null, now)).toBeNull();
+  });
+});
+
+describe("Batch auf mehrere Pods verteilen", () => {
+  const now = 1_800_000_000_000;
+  const pod = (id: string, kind: PodInfo["kind"], over: Partial<PodInfo> = {}): PodInfo => ({ id, url: `https://${id}`, kind, registeredAt: now - 1000, lastSeen: now, ...over });
+
+  it("zwei „alles“-Pods: beide für Bilder und für Videos, der Pod der Rolle zuerst", () => {
+    const pods = [pod("alt", "alles", { registeredAt: now - 9000 }), pod("neu", "alles")];
+    expect(assignRoles(pods, now)).toEqual({ bild: "neu", video: "alt" });
+    expect(spreadPods(pods, "video", now)).toEqual(["alt", "neu"]);
+    expect(spreadPods(pods, "bild", now)).toEqual(["neu", "alt"]);
+  });
+
+  it("ein reiner Bilder-Pod bekommt keine Videos, ein reiner Video-Pod keine Bilder", () => {
+    const pods = [pod("v", "video", { registeredAt: now - 9000 }), pod("b", "bilder"), pod("a", "alles", { registeredAt: now - 500 })];
+    expect(spreadPods(pods, "video", now)).toEqual(["v", "a"]);
+    expect(spreadPods(pods, "bild", now)).toEqual(["b", "a"]);
+  });
+
+  it("von Hand auf die andere Rolle festgelegt oder getrennt → nicht dabei", () => {
+    const pods = [pod("a", "alles", { registeredAt: now - 9000 }), pod("b", "alles", { pin: "bild" }), pod("weg", "alles", { lastSeen: now - 10 * 60_000 })];
+    expect(spreadPods(pods, "video", now)).toEqual(["a"]);
+    expect(spreadPods(pods, "bild", now)).toEqual(["b", "a"]);
+  });
+
+  it("ein einziger Pod: nur er (kein Verteilen), keiner verbunden: leer", () => {
+    expect(spreadPods([pod("a", "bilder")], "video", now)).toEqual(["a"]);
+    expect(spreadPods([], "bild", now)).toEqual([]);
+  });
+
+  it("nächster Job geht an die kürzeste Schlange; bei Gleichstand an den vorderen; ausgefallene zählen nicht", () => {
+    const a = { id: "a", load: 0, queued: 0 } as { id: string; load: number; queued: number; dead?: string };
+    const b = { id: "b", load: 0, queued: 0 } as typeof a;
+    const order: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const l = leastLoaded([a, b])!;
+      l.queued++;
+      order.push(l.id);
+    }
+    expect(order).toEqual(["a", "b", "a", "b", "a", "b"]);
+    // b hat schon 3 wartende Jobs → a holt erst auf
+    const c = { id: "c", load: 0, queued: 0 } as typeof a;
+    const d = { id: "d", load: 3, queued: 0 } as typeof a;
+    const order2: string[] = [];
+    for (let i = 0; i < 6; i++) {
+      const l = leastLoaded([c, d])!;
+      l.queued++;
+      order2.push(l.id);
+    }
+    expect(order2).toEqual(["c", "c", "c", "c", "d", "c"]);
+    c.dead = "Modell fehlt";
+    expect(leastLoaded([c, d])).toBe(d);
+    d.dead = "weg";
+    expect(leastLoaded([c, d])).toBeNull();
   });
 });
