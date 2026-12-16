@@ -9,6 +9,7 @@ import { dayKey, dayLabel } from "@/lib/days";
 import { HD_FOLDER, isHdFolder } from "@/lib/hd";
 import { HdDialog } from "./HdDialog";
 import { AddToCut } from "../schnitt/AddToCut";
+import { sortClips } from "@/lib/cut";
 import { cleanSetName } from "@/lib/check";
 import { formatDuration } from "@/lib/format";
 
@@ -211,10 +212,10 @@ export default function GalleryPage() {
   // „In HD neu erstellen“: nur Videos zählen, jeder Job einmal
   const [hdOpen, setHdOpen] = useState(false);
   const hdIds = useMemo(() => [...new Set(selectedItems.filter((i) => i.kind === "video").map((i) => i.promptId))], [selectedItems]);
-  // „Zum Schnitt“: gewählte Videos an einen Schnitt hängen (ältestes zuerst)
+  // „Zum Schnitt“: gewählte Videos an einen Schnitt hängen – nach Clip-Nummer (alle Clip 1, dann alle Clip 2 …)
   const [cutOpen, setCutOpen] = useState(false);
   const [cutDone, setCutDone] = useState<{ id: string; text: string } | null>(null);
-  const cutItems = useMemo(() => selectedItems.filter((i) => i.kind === "video").sort((a, b) => a.timestamp - b.timestamp || a.filename.localeCompare(b.filename)), [selectedItems]);
+  const cutItems = useMemo(() => sortClips(selectedItems.filter((i) => i.kind === "video")), [selectedItems]);
   const endManage = () => {
     setManage(false);
     setCutDone(null);

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import {
   CUT_FOLDER,
@@ -9,10 +9,12 @@ import {
   type Cut,
   type CutClip,
   type CutExport,
+  type CutPart,
   type HdFile,
   type HdState,
   type MediaInfo,
   type Segment,
+  type Target,
   canCopy,
   cleanClips,
   cleanCutName,
@@ -21,6 +23,7 @@ import {
   cutFileBase,
   hdStates,
   parseProbe,
+  partFileName,
   progressSeconds,
   segmentArgs,
   segmentCacheKey,
@@ -42,6 +45,8 @@ import { resolveOutputFile, resolveOutputFolder } from "./zip";
 export interface CutTask {
   cutId: string;
   hd: boolean;
+  /** Export als einzelne Clips statt als ein Video */
+  parts?: boolean;
   /** waiting = wartet auf HD-Fassungen vom Pod */
   phase: "queued" | "waiting" | "preparing" | "encoding" | "joining" | "done" | "error" | "cancelled";
   /** 0–1 */
@@ -76,6 +81,13 @@ const FFMPEG = () => process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = () => process.env.FFPROBE_PATH || "ffprobe";
 const cutsFile = () => config.dataPath("cuts.json");
 const cacheDir = () => config.dataPath("cut-cache");
+/** Einzeln exportierte Clips: ein Ordner je Export (nicht im Ausgabeordner – sie sollen nicht in die Galerie) */
+const PARTS_NAME = /^[A-Za-z0-9_-]{1,120}$/;
+const partsDir = (folder: string) => (PARTS_NAME.test(folder) ? config.dataPath("cut-exports", folder) : null);
+const removeParts = async (e: CutExport) => {
+  const dir = e.parts ? partsDir(e.filename) : null;
+  if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+};
 /** Zwischenspeicher der kodierten Abschnitte: unbenutzt nach 3 Tagen weg */
 const CACHE_MS = 3 * 24 * 3600_000;
 /** HD-Job weder in der Warteschlange noch als Datei da → nach dieser Zeit gilt er als verloren */
@@ -116,8 +128,17 @@ const exists = (abs: string | null) => (abs ? fs.stat(abs).then((s) => s.isFile(
 
 /** Exporte, deren Datei es noch gibt (in der Galerie gelöschte fallen heraus) */
 async function liveExports(cut: Cut): Promise<CutExport[]> {
-  const keep = await Promise.all((cut.exports ?? []).map((e) => exists(resolveOutputFile(e.subfolder, e.filename))));
-  return (cut.exports ?? []).filter((_, i) => keep[i]);
+  const out = await Promise.all(
+    (cut.exports ?? []).map(async (e): Promise<CutExport | null> => {
+      if (!e.parts) return (await exists(resolveOutputFile(e.subfolder, e.filename))) ? e : null;
+      // Einzelne Clips: nur die, die es noch gibt
+      const dir = partsDir(e.filename);
+      const keep = await Promise.all(e.parts.map((p) => exists(dir && path.join(dir, p.filename))));
+      const parts = e.parts.filter((_, i) => keep[i]);
+      return parts.length ? { ...e, parts } : null;
+    }),
+  );
+  return out.filter((e): e is CutExport => !!e);
 }
 
 export async function listCuts(): Promise<Cut[]> {
@@ -184,19 +205,40 @@ export async function appendClips(input: { id?: unknown; name?: unknown; clips?:
   });
 }
 
-/** Schnitt löschen – fertige Exporte bleiben in der Galerie. */
+/** Schnitt löschen – fertige Videos bleiben in der Galerie, einzeln exportierte Clips gehen mit. */
 export async function deleteCut(id: string) {
   cancelExport(id);
-  await mutate((cuts) => {
+  const gone = await mutate((cuts) => {
     const i = cuts.findIndex((c) => c.id === id);
-    if (i >= 0) cuts.splice(i, 1);
+    return i >= 0 ? cuts.splice(i, 1)[0] : null;
   });
+  for (const e of gone?.exports ?? []) await removeParts(e);
 }
 
 /** Fertige Schnitte als Galerie-Einträge (Pod-Modus: sie stehen nicht im ComfyUI-Verlauf) */
 export async function cutExportFiles(): Promise<{ filename: string; subfolder: string; promptId: string; timestamp: number }[]> {
   const cuts = await listCuts();
-  return cuts.flatMap((c) => c.exports.map((e) => ({ filename: e.filename, subfolder: e.subfolder, promptId: e.promptId, timestamp: e.createdAt })));
+  // einzeln exportierte Clips gehören nicht dazu (liegen außerhalb des Ausgabeordners)
+  return cuts.flatMap((c) => c.exports.filter((e) => !e.parts).map((e) => ({ filename: e.filename, subfolder: e.subfolder, promptId: e.promptId, timestamp: e.createdAt })));
+}
+
+/** Dateien eines Exports aus einzelnen Clips (für Download, ZIP und Ansehen) */
+export async function exportParts(cutId: string, exportId: string): Promise<{ name: string; files: { abs: string; filename: string; size: number }[] } | null> {
+  const exp = (await getCut(cutId))?.exports.find((e) => e.promptId === exportId && e.parts);
+  const dir = exp ? partsDir(exp.filename) : null;
+  if (!exp || !dir) return null;
+  return { name: exp.filename, files: exp.parts!.map((p) => ({ abs: path.join(dir, p.filename), filename: p.filename, size: p.bytes })) };
+}
+
+/** Export aus einzelnen Clips samt Dateien löschen (ganze Videos löscht man in der Galerie) */
+export async function deleteExport(cutId: string, exportId: string): Promise<boolean> {
+  const gone = await mutate((cuts) => {
+    const c = cuts.find((x) => x.id === cutId);
+    const i = c?.exports?.findIndex((e) => e.promptId === exportId && e.parts) ?? -1;
+    return c && i >= 0 ? c.exports.splice(i, 1)[0] : null;
+  });
+  if (gone) await removeParts(gone);
+  return !!gone;
 }
 
 // --- ffmpeg ---------------------------------------------------------------------------
@@ -327,7 +369,118 @@ const stamp = (d = new Date()) => {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 };
 
-async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal): Promise<CutExport> {
+/**
+ * Einen Abschnitt ins Zielformat kodieren – mit Zwischenspeicher: schon einmal gerechnete Abschnitte
+ * (z. B. nur die Reihenfolge geändert) werden wiederverwendet. Gibt die fertige Datei zurück.
+ */
+async function encodeSegment(seg: Segment, target: Target, signal: AbortSignal, onSeconds: (sec: number) => void): Promise<string> {
+  const fileStat = await fs.stat(seg.src);
+  const key = createHash("sha1").update(segmentCacheKey(seg, target, `${fileStat.mtimeMs}|${fileStat.size}`)).digest("hex");
+  const out = path.join(cacheDir(), `seg_${key}.mp4`);
+  if (await exists(out)) {
+    const now = new Date();
+    await fs.utimes(out, now, now).catch(() => {});
+    return out;
+  }
+  const part = `${out}.${process.pid}.part.mp4`;
+  try {
+    await run(FFMPEG(), segmentArgs(seg, target, part), {
+      signal,
+      onLine: (line) => {
+        const sec = progressSeconds(line);
+        if (sec !== null) onSeconds(Math.min(sec, seg.seconds));
+      },
+    });
+    await fs.rename(part, out);
+  } catch (err) {
+    await fs.rm(part, { force: true }).catch(() => {});
+    throw err;
+  }
+  return out;
+}
+
+/** Schnitt im Verzeichnis der Schnitte festhalten (neueste zuerst) */
+async function recordExport(cutId: string, exp: CutExport) {
+  const dropped = await mutate((cuts) => {
+    const c = cuts.find((x) => x.id === cutId);
+    if (!c) return [exp];
+    const all = [exp, ...(c.exports ?? [])];
+    c.exports = all.slice(0, CUT_MAX_EXPORTS);
+    if (exp.hd) c.hdWanted = null;
+    return all.slice(CUT_MAX_EXPORTS);
+  });
+  // was aus der Liste fällt (oder ein inzwischen gelöschter Schnitt): einzelne Clips wären sonst unerreichbar
+  for (const e of dropped) await removeParts(e);
+}
+
+/**
+ * Export als einzelne Clips (zum Weiterschneiden in CapCut o. Ä.): je Clip eine Datei in einem eigenen
+ * Ordner, durchnummeriert in der Reihenfolge des Schnitts. Ungekürzte Clips werden unverändert kopiert,
+ * gekürzte bildgenau neu kodiert – in ihrer eigenen Größe und Bildrate, nichts wird angeglichen.
+ */
+async function renderParts(cut: Cut, hd: boolean, segs: Segment[], sources: string[], total: number, task: CutTask, signal: AbortSignal): Promise<CutExport> {
+  const parent = config.dataPath("cut-exports");
+  await fs.mkdir(parent, { recursive: true });
+  const base = `${cutFileBase(cut.name)}${hd ? "_HD" : ""}_Clips_${stamp()}`;
+  let folder = base;
+  for (let n = 2; await fs.stat(path.join(parent, folder)).then(() => true, () => false); n++) folder = `${base}_${n}`;
+  const dir = partsDir(folder);
+  if (!dir) throw new CutError("Ordnername ungültig");
+  const tmp = path.join(parent, `.${folder}.part`);
+  const createdAt = Date.now();
+  const parts: CutPart[] = [];
+  let encoded = 0;
+  try {
+    await fs.rm(tmp, { recursive: true, force: true });
+    await fs.mkdir(tmp, { recursive: true });
+    task.phase = "encoding";
+    let done = 0;
+    for (let i = 0; i < segs.length; i++) {
+      if (signal.aborted) throw new Cancelled();
+      const seg = segs[i];
+      task.message = `Clip ${i + 1} von ${segs.length} …`;
+      let src = seg.src;
+      let filename = partFileName(i, segs.length, sources[i]);
+      if (seg.trimmed) {
+        src = await encodeSegment(seg, targetOf([seg]), signal, (sec) => (task.progress = Math.min(0.97, (done + sec) / total)));
+        filename = partFileName(i, segs.length, sources[i], ".mp4");
+        encoded++;
+      }
+      // FICLONE: wo das Dateisystem es kann, belegt die Kopie keinen zusätzlichen Platz
+      await fs.copyFile(src, path.join(tmp, filename), fsConstants.COPYFILE_FICLONE);
+      const size = (await fs.stat(path.join(tmp, filename))).size;
+      parts.push({ filename, seconds: Math.round(seg.seconds * 100) / 100, bytes: size });
+      done += seg.seconds;
+      task.progress = Math.min(0.97, done / total);
+    }
+    task.phase = "joining";
+    task.message = "Lege die Clips ab …";
+    await fs.rename(tmp, dir);
+  } catch (err) {
+    await fs.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
+
+  const first = segs[0].info;
+  const exp: CutExport = {
+    filename: folder,
+    subfolder: "",
+    promptId: `cut-${cut.id}-${createdAt.toString(36)}`,
+    hd,
+    createdAt,
+    seconds: Math.round(total * 100) / 100,
+    bytes: parts.reduce((sum, p) => sum + p.bytes, 0),
+    clips: parts.length,
+    width: first.width,
+    height: first.height,
+    mode: encoded ? "encode" : "copy",
+    parts,
+  };
+  await recordExport(cut.id, exp);
+  return exp;
+}
+
+async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal, asParts = false): Promise<CutExport> {
   if (!cut.clips.length) throw new CutError("Der Schnitt ist leer");
   if (!(await ffmpegAvailable())) throw new CutError(NO_FFMPEG);
   task.phase = "preparing";
@@ -339,6 +492,8 @@ async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal)
   const open = states?.filter((s) => s.state === "missing" || s.state === "pending").length ?? 0;
   if (open) throw new CutError(`${open} ${open === 1 ? "Clip hat" : "Clips haben"} noch keine HD-Fassung`);
   const segs: Segment[] = [];
+  /** Dateiname der Quelle je Clip (HD-Schnitt: der der HD-Fassung) */
+  const sources: string[] = [];
   let firstHd = -1;
   for (let i = 0; i < cut.clips.length; i++) {
     const clip = cut.clips[i];
@@ -352,12 +507,14 @@ async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal)
     const info = await probe(abs);
     if (!info || !info.width || !info.height) throw new CutError(`Clip ${i + 1} („${clip.label}“) ist kein lesbares Video`);
     segs.push(toSegment(clip, abs, info));
+    sources.push(file.filename);
   }
   if (signal.aborted) throw new Cancelled();
 
   const total = segs.reduce((sum, s) => sum + s.seconds, 0);
   await fs.mkdir(cacheDir(), { recursive: true });
   await cleanCache();
+  if (asParts) return renderParts(cut, hd, segs, sources, total, task, signal);
   const copy = canCopy(segs);
   const target = targetOf(segs, Math.max(0, firstHd));
   let parts: string[];
@@ -368,30 +525,8 @@ async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal)
     let done = 0;
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
-      const fileStat = await fs.stat(seg.src);
-      const key = createHash("sha1").update(segmentCacheKey(seg, target, `${fileStat.mtimeMs}|${fileStat.size}`)).digest("hex");
-      const out = path.join(cacheDir(), `seg_${key}.mp4`);
       task.message = `Clip ${i + 1} von ${segs.length} wird angepasst …`;
-      if (await exists(out)) {
-        // schon einmal gerechnet (z. B. nur die Reihenfolge geändert) – wiederverwenden
-        const now = new Date();
-        await fs.utimes(out, now, now).catch(() => {});
-      } else {
-        const part = `${out}.${process.pid}.part.mp4`;
-        try {
-          await run(FFMPEG(), segmentArgs(seg, target, part), {
-            signal,
-            onLine: (line) => {
-              const sec = progressSeconds(line);
-              if (sec !== null) task.progress = Math.min(0.97, (done + Math.min(sec, seg.seconds)) / total);
-            },
-          });
-          await fs.rename(part, out);
-        } catch (err) {
-          await fs.rm(part, { force: true }).catch(() => {});
-          throw err;
-        }
-      }
+      const out = await encodeSegment(seg, target, signal, (sec) => (task.progress = Math.min(0.97, (done + sec) / total)));
       done += seg.seconds;
       task.progress = Math.min(0.97, done / total);
       parts.push(out);
@@ -441,12 +576,7 @@ async function render(cut: Cut, hd: boolean, task: CutTask, signal: AbortSignal)
   };
   // Server-Modus: in den Index der Galerie eintragen (wie ein gespiegeltes Video)
   if (serverMode()) await addLocalFile({ filename, subfolder, kind: "video", promptId: exp.promptId, timestamp: exp.createdAt, durationMs: null });
-  await mutate((cuts) => {
-    const c = cuts.find((x) => x.id === cut.id);
-    if (!c) return;
-    c.exports = [exp, ...(c.exports ?? [])].slice(0, CUT_MAX_EXPORTS);
-    if (hd) c.hdWanted = null;
-  });
+  await recordExport(cut.id, exp);
   return exp;
 }
 
@@ -587,20 +717,21 @@ const active = (t: CutTask | null | undefined) => !!t && !["done", "error", "can
  * Schnitt zusammensetzen. hd: aus den HD-Fassungen; wait: vorher warten, bis alle da sind
  * (die HD-Jobs laufen auf dem Pod). Läuft im Hintergrund weiter, auch wenn der Browser zu ist.
  */
-export async function startExport(cutId: string, opts: { hd?: boolean; wait?: boolean } = {}): Promise<CutTask> {
+export async function startExport(cutId: string, opts: { hd?: boolean; wait?: boolean; parts?: boolean } = {}): Promise<CutTask> {
   const cut = await getCut(cutId);
   if (!cut) throw new CutError("Diesen Schnitt gibt es nicht mehr");
   if (!cut.clips.length) throw new CutError("Der Schnitt ist leer");
   if (active(taskOf(cutId))) throw new CutError("Dieser Schnitt wird gerade schon erstellt");
   if (!(await ffmpegAvailable())) throw new CutError(NO_FFMPEG);
   const hd = !!opts.hd;
-  const task: CutTask = { cutId, hd, phase: "queued", progress: 0, message: "Wartet …", startedAt: Date.now() };
+  const parts = !!opts.parts;
+  const task: CutTask = { cutId, hd, parts, phase: "queued", progress: 0, message: "Wartet …", startedAt: Date.now() };
   const abort = new AbortController();
   st.tasks.set(cutId, { task, abort });
   if (hd && opts.wait) {
     await mutate((cuts) => {
       const c = cuts.find((x) => x.id === cutId);
-      if (c) c.hdWanted = { at: Date.now() };
+      if (c) c.hdWanted = { at: Date.now(), ...(parts ? { parts: true } : {}) };
     });
   }
   const clearWanted = () =>
@@ -618,7 +749,7 @@ export async function startExport(cutId: string, opts: { hd?: boolean; wait?: bo
         if (abort.signal.aborted) throw new Cancelled();
         const fresh = await getCut(cutId);
         if (!fresh) throw new CutError("Der Schnitt wurde gelöscht");
-        return render(fresh, hd, task, abort.signal);
+        return render(fresh, hd, task, abort.signal, parts);
       });
       st.renderChain = job.catch(() => {});
       task.export = await job;
@@ -656,7 +787,7 @@ export async function resumeCutWaits() {
   st.resumed = true;
   try {
     for (const cut of await readCuts()) {
-      if (cut.hdWanted && !active(taskOf(cut.id))) await startExport(cut.id, { hd: true, wait: true }).catch(() => {});
+      if (cut.hdWanted && !active(taskOf(cut.id))) await startExport(cut.id, { hd: true, wait: true, parts: !!cut.hdWanted.parts }).catch(() => {});
     }
   } catch {}
 }

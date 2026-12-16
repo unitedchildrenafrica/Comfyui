@@ -1,6 +1,7 @@
-// „Schnitt“: Clips aus der Galerie in eine Reihenfolge legen, vorne/hinten kürzen und zu EINEM Video
-// zusammensetzen (ffmpeg auf dem Server bzw. Pod). Mit „In HD“ wird derselbe Schnitt aus den
-// HD-Fassungen der Clips gebaut (lib/hd.ts). Hier nur reine Logik – getestet in tests/cut.test.ts.
+// „Schnitt“: Clips aus der Galerie in eine Reihenfolge legen (nach Clip-Nummer oder von Hand),
+// vorne/hinten kürzen und exportieren – als einzelne Clips zum Weiterschneiden oder zu EINEM Video
+// zusammengesetzt (ffmpeg auf dem Server bzw. Pod). Mit „In HD“ dasselbe aus den HD-Fassungen der
+// Clips (lib/hd.ts). Hier nur reine Logik – getestet in tests/cut.test.ts.
 
 import { HD_FOLDER, isHdFolder } from "./hd";
 
@@ -41,6 +42,18 @@ export interface CutExport {
   height: number;
   /** "copy" = ohne Neu-Kodieren aneinandergehängt */
   mode: "copy" | "encode";
+  /**
+   * Export als einzelne Clips (zum Weiterschneiden, z. B. in CapCut): die Dateien in der Reihenfolge
+   * des Schnitts. Sie liegen NICHT in der Galerie (dort wären sie nur Doppelte der Clips), sondern in
+   * DATA_DIR/cut-exports/<filename>; `filename` ist hier der Name dieses Ordners, `subfolder` leer.
+   */
+  parts?: CutPart[];
+}
+
+export interface CutPart {
+  filename: string;
+  seconds: number;
+  bytes: number;
 }
 
 export interface Cut {
@@ -50,8 +63,8 @@ export interface Cut {
   createdAt: number;
   updatedAt: number;
   exports: CutExport[];
-  /** „In HD“ gedrückt: sobald alle HD-Fassungen da sind, setzt der Server den HD-Schnitt zusammen */
-  hdWanted?: { at: number } | null;
+  /** „In HD“ gedrückt: sobald alle HD-Fassungen da sind, setzt der Server den HD-Schnitt zusammen (parts: als einzelne Clips) */
+  hdWanted?: { at: number; parts?: boolean } | null;
 }
 
 const SEGMENT = /^[A-Za-z0-9_\-.]+$/;
@@ -309,6 +322,57 @@ export function hdStates(
     const reason = skip[c.promptId];
     return reason ? { state: "original", reason } : { state: "missing" };
   });
+}
+
+// --- Reihenfolge nach Clip-Nummer ----------------------------------------------------
+
+/**
+ * „Clip_3_00002.mp4“ → Name „Clip_3“, Durchgang 2. Der Video-Node hängt an jeden Clip-Namen einen
+ * fünfstelligen Zähler; ohne ihn (fremde Dateien) ist der ganze Name der Clip-Name.
+ */
+export function clipNameOf(filename: string): { name: string; take: number } {
+  const base = filename.replace(/\.[A-Za-z0-9]+$/, "");
+  // „__ab12cd34“ hängt der Server an, wenn ein neuer Pod denselben Dateinamen noch einmal liefert
+  const m = base.match(/^(.*?)_(\d{5,})_?(?:__\w{1,8}(?:_\d+)?)?$/);
+  return m && m[1] ? { name: m[1], take: Number(m[2]) } : { name: base, take: 0 };
+}
+
+const natural = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+
+/**
+ * Sortierung fürs Hinzufügen: erst alle „Clip 1“, dann alle „Clip 2“ … (Zahlen als Zahlen, also
+ * Clip 2 vor Clip 10). Innerhalb eines Clips: nach Ordner (= Datum), Durchgang 00001 vor 00002, Alter
+ * und der Stelle im Clip (geteilte Stücke bleiben in ihrer Reihenfolge).
+ */
+export function compareClips(
+  a: { filename: string; subfolder?: string; timestamp?: number; start?: number },
+  b: { filename: string; subfolder?: string; timestamp?: number; start?: number },
+): number {
+  const x = clipNameOf(a.filename);
+  const y = clipNameOf(b.filename);
+  return (
+    natural.compare(x.name, y.name) ||
+    natural.compare(a.subfolder ?? "", b.subfolder ?? "") ||
+    x.take - y.take ||
+    (a.timestamp ?? 0) - (b.timestamp ?? 0) ||
+    (a.start ?? 0) - (b.start ?? 0)
+  );
+}
+
+/** Stabil sortiert – gleiche Clips behalten ihre bisherige Reihenfolge */
+export function sortClips<T extends { filename: string; subfolder?: string; timestamp?: number; start?: number }>(list: T[]): T[] {
+  return list
+    .map((item, i) => ({ item, i }))
+    .sort((a, b) => compareClips(a.item, b.item) || a.i - b.i)
+    .map((x) => x.item);
+}
+
+/** Dateiname eines einzeln exportierten Clips: „03_Clip_3_00002.mp4“ – die Nummer hält die Reihenfolge des Schnitts */
+export function partFileName(index: number, count: number, source: string, ext?: string): string {
+  const width = Math.max(2, String(count).length);
+  const m = source.match(/^(.*?)(\.[A-Za-z0-9]+)?$/)!;
+  const base = (m[1] || "clip").replace(/[^A-Za-z0-9_\-.]+/g, "_").slice(0, 80);
+  return `${String(index + 1).padStart(width, "0")}_${base}${ext ?? m[2] ?? ".mp4"}`;
 }
 
 export const formatClock = (seconds: number) => {

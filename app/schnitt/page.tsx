@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBox, ProgressBar, Segmented, Select, WarnBox } from "@/components/ui";
 import { api, loadLocal, saveLocal, viewUrl } from "@/lib/client";
-import { type Cut, type CutClip, type CutExport, clipSeconds, cutSeconds, formatClock, isTrimmed } from "@/lib/cut";
+import { type Cut, type CutClip, type CutExport, clipSeconds, cutSeconds, formatClock, isCutFolder, isTrimmed, sortClips } from "@/lib/cut";
 import { HdDialog } from "../galerie/HdDialog";
 import { ClipThumb, LiveEditor, type LiveEditorHandle } from "./LiveEditor";
 
 interface Task {
   cutId: string;
   hd: boolean;
+  parts?: boolean;
   phase: "queued" | "waiting" | "preparing" | "encoding" | "joining" | "done" | "error" | "cancelled";
   progress: number;
   message: string;
@@ -36,6 +37,9 @@ interface VideoItem {
 }
 
 const LAST_KEY = "pf.cut.last";
+const MODE_KEY = "pf.cut.mode";
+/** clips = jeder Clip als eigene Datei (zum Weiterschneiden), video = alles in einem Video */
+type ExportMode = "clips" | "video";
 const active = (t: Task | null) => !!t && !["done", "error", "cancelled"].includes(t.phase);
 const newKey = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -65,6 +69,14 @@ export default function SchnittPage() {
   const [hdAsk, setHdAsk] = useState<string[] | null>(null);
   const [openExport, setOpenExport] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<ExportMode>("clips");
+  useEffect(() => {
+    if (loadLocal(MODE_KEY, { mode: "clips" }).mode === "video") setMode("video");
+  }, []);
+  const pickMode = (m: ExportMode) => {
+    setMode(m);
+    saveLocal(MODE_KEY, { mode: m });
+  };
 
   // Aktueller Stand für Speichern und Ziehen (Ereignisse kommen schneller als das nächste Rendern)
   const idRef = useRef<string | null>(null);
@@ -229,7 +241,7 @@ export default function SchnittPage() {
   }
 
   async function removeCut() {
-    if (!id || !window.confirm(`Schnitt „${name}“ löschen? Fertige Videos bleiben in der Galerie.`)) return;
+    if (!id || !window.confirm(`Schnitt „${name}“ löschen? Fertige Videos bleiben in der Galerie, einzeln exportierte Clips werden mit gelöscht.`)) return;
     try {
       dirty.current = false;
       await api(`/api/cuts?id=${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -285,12 +297,18 @@ export default function SchnittPage() {
   function addItems(items: VideoItem[]) {
     setPicker(false);
     if (!items.length) return;
-    setClipsNow([...clipsRef.current, ...items.map((it) => ({ key: newKey(), promptId: it.promptId, filename: it.filename, subfolder: it.subfolder, label: it.label, start: 0, end: null, duration: null }))]);
+    // Immer nach Clip-Nummer: erst alle „Clip 1“, dann alle „Clip 2“ … – egal in welcher Reihenfolge angetippt
+    setClipsNow([...clipsRef.current, ...sortClips(items).map((it) => ({ key: newKey(), promptId: it.promptId, filename: it.filename, subfolder: it.subfolder, label: it.label, start: 0, end: null, duration: null }))]);
+  }
+
+  function sortByNumber() {
+    editor.current?.pause();
+    setClipsNow(sortClips(clipsRef.current));
   }
 
   // --- Export --------------------------------------------------------------------------
   async function start(opts: { hd?: boolean; wait?: boolean }) {
-    const r = await api<{ task: Task }>("/api/cuts/export", { method: "POST", json: { id: idRef.current, ...opts } });
+    const r = await api<{ task: Task }>("/api/cuts/export", { method: "POST", json: { id: idRef.current, parts: mode === "clips", ...opts } });
     setTask(r.task);
   }
 
@@ -325,6 +343,7 @@ export default function SchnittPage() {
   }
 
   const total = useMemo(() => cutSeconds(clips), [clips]);
+  const inOrder = useMemo(() => sortClips(clips).every((c, i) => c.key === clips[i].key), [clips]);
   const hdCount = useMemo(() => {
     const n = { ready: 0, pending: 0, missing: 0, original: 0, known: 0 };
     for (const c of clips) {
@@ -378,6 +397,9 @@ export default function SchnittPage() {
 
       {id && (
         <>
+          {/* Eigener Rahmen: Der Player klebt nur oben, solange Timeline und Clip-Liste im Bild sind –
+              weiter unten (Export, fertige Dateien) gibt er den Bildschirm wieder frei. */}
+          <div className="space-y-3">
           {clips.length > 0 && (
             <div className="sticky top-0 z-20 -mx-3 bg-bg px-3 pb-1" style={{ paddingTop: "env(safe-area-inset-top)" }}>
               <LiveEditor ref={editor} clips={clips} thumbs={ffmpeg} onChange={setClipsNow} onCurrent={setCurKey} onDuration={(key, d) => patchClip(key, { duration: Math.round(d * 1000) / 1000 })} />
@@ -441,9 +463,17 @@ export default function SchnittPage() {
           </div>
           {!clips.length && <p className="px-1 text-sm text-muted">Noch keine Clips. Unten „Clips hinzufügen“ – oder in der Galerie unter „Verwalten“ Videos auswählen und ✂️ tippen.</p>}
 
-          <button type="button" className="btn btn-ghost w-full" onClick={() => setPicker(true)}>
-            + Clips hinzufügen
-          </button>
+          <div className="flex gap-2">
+            <button type="button" className="btn btn-ghost min-w-0 flex-1" onClick={() => setPicker(true)}>
+              + Clips hinzufügen
+            </button>
+            {clips.length > 1 && (
+              <button type="button" className="btn btn-ghost shrink-0 px-3 text-sm" disabled={inOrder} onClick={sortByNumber} aria-label="Nach Clip-Nummer sortieren" title="Erst alle Clip 1, dann alle Clip 2 …">
+                {inOrder ? "✓ nach Nummer" : "↕ Nach Nummer"}
+              </button>
+            )}
+          </div>
+          </div>
 
           {hdCount.known > 0 && clips.length > 0 && (
             <p className="px-1 text-xs text-muted" data-testid="hd-summary">
@@ -458,7 +488,7 @@ export default function SchnittPage() {
           {task && (
             <div className="card space-y-2 p-3" data-testid="cut-task">
               <div className="flex items-center justify-between gap-2 text-sm">
-                <span className="font-medium">{task.hd ? "HD-Schnitt" : "Schnitt"}</span>
+                <span className="font-medium">{task.parts ? (task.hd ? "Einzelne Clips in HD" : "Einzelne Clips") : task.hd ? "HD-Schnitt" : "Schnitt"}</span>
                 {running && (
                   <button type="button" className="text-sm text-accent underline" onClick={cancel}>
                     Abbrechen
@@ -466,16 +496,37 @@ export default function SchnittPage() {
                 )}
               </div>
               {running && <ProgressBar value={Math.round(task.progress * 100)} max={100} />}
-              {task.phase === "error" ? <ErrorBox>{task.error}</ErrorBox> : <p className="text-sm text-soft">{task.phase === "done" ? `Fertig: ${task.export?.filename ?? ""}` : task.message}</p>}
-              {waiting && <p className="text-xs text-muted">Die HD-Fassungen rechnet der Pod (Fortschritt unter Queue). Sobald alle da sind, setzt der Server den Schnitt von selbst zusammen – du kannst die Seite schließen.</p>}
+              {task.phase === "error" ? <ErrorBox>{task.error}</ErrorBox> : <p className="text-sm text-soft">{task.phase === "done" ? (task.export?.parts ? `Fertig: ${task.export.parts.length} ${task.export.parts.length === 1 ? "Clip" : "Clips"} – unten herunterladen` : `Fertig: ${task.export?.filename ?? ""}`) : task.message}</p>}
+              {waiting && <p className="text-xs text-muted">Die HD-Fassungen rechnet der Pod (Fortschritt unter Queue). Sobald alle da sind, {task.parts ? "legt der Server die Clips von selbst ab" : "setzt der Server den Schnitt von selbst zusammen"} – du kannst die Seite schließen.</p>}
+            </div>
+          )}
+
+          {clips.length > 0 && (
+            <div className="card space-y-2 p-3">
+              <p className="text-sm font-semibold">Exportieren als</p>
+              <Segmented
+                value={mode}
+                options={[
+                  { value: "clips", label: "Einzelne Clips" },
+                  { value: "video", label: "Ein Video" },
+                ]}
+                onChange={pickMode}
+              />
+              <p className="text-xs text-muted">
+                {mode === "clips"
+                  ? "Jeder Clip wird eine eigene Datei – gekürzt wie hier, durchnummeriert in dieser Reihenfolge (01_…, 02_…). Zum Weiterschneiden, z. B. in CapCut."
+                  : "Alle Clips hintereinander in einem fertigen Video."}
+              </p>
             </div>
           )}
 
           {exports.length > 0 && (
             <div className="card divide-y divide-line">
-              <p className="px-3 py-2 text-sm font-semibold">Fertige Videos</p>
+              <p className="px-3 py-2 text-sm font-semibold">Fertige Exporte</p>
               {exports.map((e) => {
-                const k = `${e.subfolder}/${e.filename}`;
+                const k = e.promptId;
+                const when = new Date(e.createdAt).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+                if (e.parts) return <PartsExport key={k} cutId={id} e={e} when={when} open={openExport === k} onToggle={() => setOpenExport(openExport === k ? null : k)} onDeleted={() => refreshStatus(false)} onError={setError} />;
                 return (
                   <div key={k} className="space-y-2 px-3 py-2" data-testid="cut-export">
                     <div className="flex items-center gap-2">
@@ -485,7 +536,7 @@ export default function SchnittPage() {
                           {e.filename}
                         </p>
                         <p className="text-xs text-muted">
-                          {formatClock(e.seconds)} · {e.width}×{e.height} · {megabytes(e.bytes)} · {e.clips} Clips · {new Date(e.createdAt).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                          {formatClock(e.seconds)} · {e.width}×{e.height} · {megabytes(e.bytes)} · {e.clips} Clips · {when}
                         </p>
                       </div>
                       <button type="button" className="btn btn-ghost min-h-10 px-3" onClick={() => setOpenExport(openExport === k ? null : k)} aria-label="Ansehen">
@@ -499,14 +550,14 @@ export default function SchnittPage() {
                   </div>
                 );
               })}
-              <p className="px-3 py-2 text-xs text-muted">Die Videos liegen auch in der Galerie: normale im Ordner „schnitt“, HD-Schnitte unter „HD“.</p>
+              <p className="px-3 py-2 text-xs text-muted">Ganze Videos liegen auch in der Galerie (Ordner „schnitt“, HD unter „HD“). Einzeln exportierte Clips gibt es nur hier – in der Galerie wären sie Doppelte.</p>
             </div>
           )}
 
           <div className="sticky-action">
             <div className="card flex items-center gap-2 p-2 shadow-lg shadow-black/40">
               <button type="button" className="btn btn-primary min-h-12 flex-1" disabled={!clips.length || running || busy || !ffmpeg} onClick={() => exportCut(false)}>
-                Exportieren
+                {mode === "clips" ? "Clips exportieren" : "Video exportieren"}
               </button>
               <button type="button" className="btn btn-ghost min-h-12 flex-1 font-semibold" disabled={!clips.length || running || busy || !ffmpeg} onClick={() => exportCut(true)}>
                 In HD
@@ -543,7 +594,135 @@ export default function SchnittPage() {
   );
 }
 
-/** Videos aus der Galerie wählen – in der Reihenfolge des Antippens */
+const partUrl = (cutId: string, e: CutExport, extra: Record<string, string>) => `/api/cuts/part?${new URLSearchParams({ id: cutId, export: e.promptId, ...extra })}`;
+
+/** Einzeln exportierte Clips eines Schnitts: als ZIP, einzeln oder – am Handy – über das Teilen-Menü */
+function PartsExport({ cutId, e, when, open, onToggle, onDeleted, onError }: { cutId: string; e: CutExport; when: string; open: boolean; onToggle: () => void; onDeleted: () => void; onError: (msg: string) => void }) {
+  const parts = e.parts ?? [];
+  const [playing, setPlaying] = useState<number | null>(null);
+  async function remove() {
+    if (!window.confirm(`Diese ${parts.length} exportierten Clips löschen? Die Clips selbst bleiben in der Galerie und im Schnitt.`)) return;
+    try {
+      await api(partUrl(cutId, e, {}), { method: "DELETE" });
+      onDeleted();
+    } catch (err) {
+      onError(errText(err));
+    }
+  }
+  return (
+    <div className="space-y-2 px-3 py-2" data-testid="cut-export">
+      <div className="flex items-center gap-2">
+        <button type="button" className="min-w-0 flex-1 text-left" onClick={onToggle} aria-expanded={open}>
+          <p className="truncate text-sm">
+            {e.hd && <span className="mr-1 rounded bg-accent px-1 text-xs font-semibold text-white">HD</span>}
+            {parts.length} {parts.length === 1 ? "einzelner Clip" : "einzelne Clips"} {open ? "▴" : "▾"}
+          </p>
+          <p className="truncate text-xs text-muted">
+            {formatClock(e.seconds)} · {megabytes(e.bytes)} · {when}
+          </p>
+        </button>
+        {parts.length > 1 ? (
+          <a className="btn btn-ghost min-h-10 shrink-0 whitespace-nowrap px-3 text-sm" href={partUrl(cutId, e, { zip: "1" })} aria-label="Alle Clips als ZIP herunterladen">
+            ⬇ ZIP
+          </a>
+        ) : (
+          <a className="btn btn-ghost min-h-10 shrink-0 px-3" href={partUrl(cutId, e, { n: "0", download: "1" })} aria-label="Herunterladen">
+            ⬇
+          </a>
+        )}
+        <button type="button" className="btn btn-ghost min-h-10 shrink-0 px-3" onClick={remove} aria-label="Exportierte Clips löschen">
+          🗑
+        </button>
+      </div>
+      <ShareParts cutId={cutId} e={e} />
+      {open && (
+        <div className="space-y-1">
+          {parts.map((p, i) => (
+            <div key={p.filename} data-testid="cut-part">
+              <div className="flex items-center gap-2">
+                <p className="min-w-0 flex-1 truncate text-xs text-soft">
+                  {p.filename} <span className="text-muted">· {seconds(p.seconds)} s</span>
+                </p>
+                <button type="button" className="btn btn-ghost min-h-9 px-3 text-sm" onClick={() => setPlaying(playing === i ? null : i)} aria-label={`${p.filename} ansehen`}>
+                  ▶
+                </button>
+                <a className="btn btn-ghost min-h-9 px-3 text-sm" href={partUrl(cutId, e, { n: String(i), download: "1" })} aria-label={`${p.filename} herunterladen`}>
+                  ⬇
+                </a>
+              </div>
+              {playing === i && <video src={partUrl(cutId, e, { n: String(i) })} controls playsInline autoPlay className="mt-1 w-full rounded-lg bg-black" />}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Mehr als das lädt der Browser nicht auf einmal in den Speicher – darüber bleibt die ZIP */
+const SHARE_MAX_BYTES = 400e6;
+
+/**
+ * Am Handy: alle Clips über das Teilen-Menü abgeben („Videos sichern“ → Fotos, von dort nimmt CapCut
+ * sie). Zwei Schritte, weil das Teilen-Menü nur direkt nach einem Tippen aufgehen darf: erst laden,
+ * dann teilen. Nur sichtbar, wo der Browser Dateien teilen kann.
+ */
+function ShareParts({ cutId, e }: { cutId: string; e: CutExport }) {
+  const parts = e.parts ?? [];
+  const [can, setCan] = useState(false);
+  const [state, setState] = useState<"idle" | "loading" | "ready">("idle");
+  const [loaded, setLoaded] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const files = useRef<File[]>([]);
+  useEffect(() => {
+    try {
+      setCan(typeof navigator.canShare === "function" && navigator.canShare({ files: [new File(["x"], "clip.mp4", { type: "video/mp4" })] }));
+    } catch {}
+  }, []);
+  if (!can || !parts.length || e.bytes > SHARE_MAX_BYTES) return null;
+
+  async function prepare() {
+    setState("loading");
+    setError(null);
+    setLoaded(0);
+    try {
+      const list: File[] = [];
+      for (const [i, p] of parts.entries()) {
+        const r = await fetch(partUrl(cutId, e, { n: String(i) }));
+        if (!r.ok) throw new Error(`${p.filename}: HTTP ${r.status}`);
+        list.push(new File([await r.blob()], p.filename, { type: "video/mp4" }));
+        setLoaded(list.length);
+      }
+      files.current = list;
+      setState("ready");
+    } catch (err) {
+      files.current = [];
+      setState("idle");
+      setError(errText(err));
+    }
+  }
+  async function share() {
+    try {
+      await navigator.share({ files: files.current });
+      files.current = [];
+      setState("idle");
+    } catch (err) {
+      // Menü geschlossen, ohne etwas zu wählen: Dateien behalten, noch einmal tippen geht
+      if ((err as Error)?.name !== "AbortError") setError(errText(err));
+    }
+  }
+  return (
+    <div className="space-y-1">
+      <button type="button" className={`btn min-h-10 w-full text-sm ${state === "ready" ? "btn-primary" : "btn-ghost"}`} disabled={state === "loading"} onClick={state === "ready" ? share : prepare} data-testid="share-parts">
+        {state === "ready" ? "Jetzt sichern (Teilen-Menü öffnen)" : state === "loading" ? `Lade ${loaded} / ${parts.length} …` : "📲 Aufs Handy sichern"}
+      </button>
+      {state === "ready" && <p className="text-xs text-muted">Im Teilen-Menü „{parts.length} Videos sichern“ wählen – dann liegen sie in Fotos und CapCut findet sie.</p>}
+      {error && <p className="text-xs text-red-300">{error}</p>}
+    </div>
+  );
+}
+
+/** Videos aus der Galerie wählen – hinzugefügt wird nach Clip-Nummer sortiert */
 function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: VideoItem[]) => void }) {
   const [source, setSource] = useState<"video" | "hd">("video");
   const [items, setItems] = useState<VideoItem[] | null>(null);
@@ -575,6 +754,9 @@ function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Vi
     fetchPage(null);
   }, [fetchPage]);
 
+  // „Alle“ = alle Clips; fertig zusammengesetzte Schnitte nur, wenn man sie eigens antippt
+  const clipItems = useMemo(() => (items ?? []).filter((it) => !isCutFolder(it.subfolder)), [items]);
+  const allPicked = clipItems.length > 0 && clipItems.every((it) => picked.some((p) => keyOf(p) === keyOf(it)));
   const toggle = (it: VideoItem) => setPicked((list) => (list.some((p) => keyOf(p) === keyOf(it)) ? list.filter((p) => keyOf(p) !== keyOf(it)) : [...list, it]));
 
   return (
@@ -594,7 +776,14 @@ function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Vi
           ]}
           onChange={(v) => setSource(v)}
         />
-        <p className="text-xs text-muted">In der Reihenfolge antippen, in der die Clips im Schnitt stehen sollen. Neueste zuerst.</p>
+        <div className="flex items-center gap-2">
+          <p className="min-w-0 flex-1 text-xs text-muted">Antippen, was in den Schnitt soll. Hinzugefügt wird nach Clip-Nummer sortiert: erst alle Clip 1, dann alle Clip 2 …</p>
+          {clipItems.length > 0 && (
+            <button type="button" className="btn btn-ghost min-h-9 shrink-0 px-3 text-sm" onClick={() => setPicked(allPicked ? [] : clipItems)}>
+              {allPicked ? "Keine" : "Alle"}
+            </button>
+          )}
+        </div>
         {error && <ErrorBox>{error}</ErrorBox>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
@@ -607,7 +796,7 @@ function ClipPicker({ onClose, onAdd }: { onClose: () => void; onAdd: (items: Vi
                 <span className="block aspect-square w-full">
                   <video src={viewUrl(it) + "#t=0.1"} muted playsInline preload="metadata" className="h-full w-full object-cover" />
                 </span>
-                {n >= 0 && <span className="absolute right-1.5 top-1.5 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1 text-xs font-bold text-white">{n + 1}</span>}
+                {n >= 0 && <span className="absolute right-1.5 top-1.5 z-10 flex h-6 min-w-6 items-center justify-center rounded-full bg-accent px-1 text-xs font-bold text-white">✓</span>}
                 <span className="block truncate px-1.5 py-1 text-xs text-soft">{it.label}</span>
               </button>
             );

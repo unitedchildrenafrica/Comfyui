@@ -106,6 +106,76 @@ describe.skipIf(!hasFfmpeg)("Schnitt zusammensetzen (ffmpeg)", () => {
     await expect(cuts.startExport(empty.id)).rejects.toThrow("leer");
   }, 60_000);
 
+  it("einzelne Clips: ungekürzte unverändert kopiert, gekürzte in eigener Größe neu kodiert, durchnummeriert", async () => {
+    const before = await cuts.cutExportFiles();
+    const cut = await cuts.saveCut({ name: "Für CapCut", clips: [clip("b.mp4"), clip("hoch.mp4", { start: 0.25, end: 0.75 }), clip("b.mp4", { start: 1 }), clip("a.mp4")] });
+    await cuts.startExport(cut.id, { parts: true });
+    const t = await finish(cut.id);
+    expect(t.error).toBeUndefined();
+    const exp = t.export!;
+    expect(exp.filename).toMatch(/^Fur_CapCut_Clips_\d{8}-\d{6}$/);
+    expect(exp.parts!.map((p) => p.filename)).toEqual(["01_b.mp4", "02_hoch.mp4", "03_b.mp4", "04_a.mp4"]);
+    expect(exp).toMatchObject({ clips: 4, mode: "encode", hd: false, subfolder: "" });
+    // außerhalb des Ausgabeordners: nichts davon landet in der Galerie
+    const dir = path.join(root, "data", "cut-exports", exp.filename);
+    expect(readdirSync(dir).sort()).toEqual(["01_b.mp4", "02_hoch.mp4", "03_b.mp4", "04_a.mp4"]);
+    expect(await cuts.cutExportFiles()).toEqual(before);
+    // ungekürzt = dieselben Bytes wie das Original
+    expect(readFileSync(path.join(dir, "01_b.mp4")).equals(readFileSync(path.join(root, "output", "video", "t", "b.mp4")))).toBe(true);
+    expect(readFileSync(path.join(dir, "04_a.mp4")).equals(readFileSync(path.join(root, "output", "video", "t", "a.mp4")))).toBe(true);
+    // gekürzt: eigene Größe (hochkant bleibt hochkant), richtige Länge
+    const hoch = probe(path.join(dir, "02_hoch.mp4"));
+    expect(hoch.streams.find((x) => x.codec_type === "video")).toMatchObject({ width: 180, height: 320 });
+    expect(Number(hoch.format.duration)).toBeGreaterThan(0.4);
+    expect(Number(hoch.format.duration)).toBeLessThan(0.65);
+    const rest = probe(path.join(dir, "03_b.mp4"));
+    expect(rest.streams.find((x) => x.codec_type === "video")).toMatchObject({ width: 320, height: 180 });
+    expect(Number(rest.format.duration)).toBeGreaterThan(0.9);
+    expect(Number(rest.format.duration)).toBeLessThan(1.15);
+    expect(exp.seconds).toBeCloseTo(2 + 0.5 + 1 + 1, 1);
+    expect(exp.bytes).toBe(exp.parts!.reduce((n, p) => n + p.bytes, 0));
+    // kein halbfertiger Ordner übrig
+    expect(readdirSync(path.join(root, "data", "cut-exports")).filter((n) => n.startsWith("."))).toEqual([]);
+
+    // Dateien für Download und ZIP
+    const set = await cuts.exportParts(cut.id, exp.promptId);
+    expect(set!.name).toBe(exp.filename);
+    expect(set!.files.map((f) => path.relative(dir, f.abs))).toEqual(["01_b.mp4", "02_hoch.mp4", "03_b.mp4", "04_a.mp4"]);
+    expect(await cuts.exportParts(cut.id, "gibt-es-nicht")).toBeNull();
+    expect(await cuts.exportParts("anderer", exp.promptId)).toBeNull();
+
+    // fehlt eine Datei, fällt sie aus der Liste
+    rmSync(path.join(dir, "01_b.mp4"));
+    expect((await cuts.getCut(cut.id))!.exports[0].parts!.map((p) => p.filename)).toEqual(["02_hoch.mp4", "03_b.mp4", "04_a.mp4"]);
+
+    // löschen räumt den Ordner weg; ein ganzes Video lässt sich so nicht löschen
+    expect(await cuts.deleteExport(cut.id, exp.promptId)).toBe(true);
+    expect(readdirSync(path.join(root, "data", "cut-exports"))).not.toContain(exp.filename);
+    expect((await cuts.getCut(cut.id))!.exports).toEqual([]);
+    expect(await cuts.deleteExport(cut.id, exp.promptId)).toBe(false);
+  }, 60_000);
+
+  it("Schnitt löschen nimmt seine einzeln exportierten Clips mit, das ganze Video bleibt", async () => {
+    const cut = await cuts.saveCut({ name: "Weg", clips: [clip("a.mp4"), clip("a.mp4")] });
+    await cuts.startExport(cut.id, { parts: true });
+    const parts = (await finish(cut.id)).export!;
+    await cuts.startExport(cut.id);
+    const whole = (await finish(cut.id)).export!;
+    expect((await cuts.getCut(cut.id))!.exports.map((e) => !!e.parts)).toEqual([false, true]);
+    await cuts.deleteCut(cut.id);
+    expect(readdirSync(path.join(root, "data", "cut-exports"))).not.toContain(parts.filename);
+    expect(readdirSync(path.join(root, "output", "schnitt"))).toContain(whole.filename);
+  }, 60_000);
+
+  it("einzelne Clips, nichts gekürzt → nur kopiert", async () => {
+    const cut = await cuts.saveCut({ name: "Roh", clips: [clip("a.mp4"), clip("schnell.mp4")] });
+    await cuts.startExport(cut.id, { parts: true });
+    const t = await finish(cut.id);
+    expect(t.error).toBeUndefined();
+    expect(t.export).toMatchObject({ mode: "copy", clips: 2 });
+    expect(t.export!.parts!.map((p) => p.filename)).toEqual(["01_a.mp4", "02_schnell.mp4"]);
+  }, 60_000);
+
   it("Vorschaubild für die Timeline: kleines JPEG, zwischengespeichert, auch hinter dem Clip-Ende", async () => {
     const file = await cuts.clipThumb("video/t", "b.mp4", 1);
     expect(file).toMatch(/th_[0-9a-f]+\.jpg$/);

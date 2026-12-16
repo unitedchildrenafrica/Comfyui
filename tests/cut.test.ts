@@ -4,6 +4,10 @@ import {
   type MediaInfo,
   canCopy,
   cleanClips,
+  clipNameOf,
+  compareClips,
+  partFileName,
+  sortClips,
   cleanTrim,
   clipSeconds,
   concatArgs,
@@ -172,5 +176,56 @@ describe("Schnitt", () => {
     expect(isCutFolder("hd/schnitt")).toBe(true);
     expect(isCutFolder("schnitte")).toBe(false);
     expect(isCutFolder("hd/2026-12-16")).toBe(false);
+  });
+});
+
+describe("Reihenfolge nach Clip-Nummer", () => {
+  const f = (filename: string, over: Record<string, unknown> = {}) => ({ filename, subfolder: "video/2026-12-16", ...over });
+
+  it("Clip-Name und Durchgang aus dem Dateinamen", () => {
+    expect(clipNameOf("Clip_3_00002.mp4")).toEqual({ name: "Clip_3", take: 2 });
+    expect(clipNameOf("Clip_35_-_Pool_00001_.mp4")).toEqual({ name: "Clip_35_-_Pool", take: 1 });
+    expect(clipNameOf("Urlaub.mov")).toEqual({ name: "Urlaub", take: 0 });
+    // vom Server umbenannt (gleicher Name von einem neuen Pod)
+    expect(clipNameOf("Clip_3_00002__ab12cd34.mp4")).toEqual({ name: "Clip_3", take: 2 });
+    expect(clipNameOf("Clip_3_00002__ab12cd34_2.mp4")).toEqual({ name: "Clip_3", take: 2 });
+    // Zähler allein ist kein Name
+    expect(clipNameOf("00012.mp4")).toEqual({ name: "00012", take: 0 });
+  });
+
+  it("erst alle Clip 1, dann alle Clip 2 … – egal in welcher Reihenfolge gewählt", () => {
+    const picked = ["Clip_3_00001.mp4", "Clip_1_00002.mp4", "Clip_10_00001.mp4", "Clip_2_00001.mp4", "Clip_1_00001.mp4", "Clip_3_00002.mp4", "Clip_2_00003.mp4", "Clip_1_00003.mp4"].map((n) => f(n));
+    expect(sortClips(picked).map((c) => c.filename)).toEqual([
+      "Clip_1_00001.mp4",
+      "Clip_1_00002.mp4",
+      "Clip_1_00003.mp4",
+      "Clip_2_00001.mp4",
+      "Clip_2_00003.mp4",
+      "Clip_3_00001.mp4",
+      "Clip_3_00002.mp4",
+      "Clip_10_00001.mp4",
+    ]);
+  });
+
+  it("gleicher Clip an zwei Tagen: älterer Ordner zuerst; gleiche Datei: älteste zuerst, dann die Stelle im Clip", () => {
+    const a = f("Clip_1_00001.mp4", { subfolder: "video/2026-12-17" });
+    const b = f("Clip_1_00002.mp4", { subfolder: "video/2026-12-16" });
+    expect(sortClips([a, b])).toEqual([b, a]);
+    expect(compareClips(f("Clip_1_00001.mp4", { timestamp: 5 }), f("Clip_1_00001.mp4", { timestamp: 3 }))).toBeGreaterThan(0);
+    // geteilte Stücke derselben Datei bleiben in ihrer Reihenfolge
+    const front = f("Clip_2_00001.mp4", { start: 0, key: "vorn" });
+    const back = f("Clip_2_00001.mp4", { start: 4, key: "hinten" });
+    expect(sortClips([back, f("Clip_1_00001.mp4"), front]).map((c) => (c as { key?: string }).key)).toEqual([undefined, "vorn", "hinten"]);
+  });
+
+  it("Groß/Klein egal, Namen ohne Nummer alphabetisch", () => {
+    expect(sortClips([f("clip_2_00001.mp4"), f("Clip_1_00001.mp4"), f("Intro_00001.mp4")]).map((c) => c.filename)).toEqual(["Clip_1_00001.mp4", "clip_2_00001.mp4", "Intro_00001.mp4"]);
+  });
+
+  it("Dateinamen der einzeln exportierten Clips: durchnummeriert, Stellen nach Anzahl", () => {
+    expect(partFileName(0, 5, "Clip_3_00002.mp4")).toBe("01_Clip_3_00002.mp4");
+    expect(partFileName(11, 120, "Clip_3_00002.mp4")).toBe("012_Clip_3_00002.mp4");
+    expect(partFileName(2, 5, "Clip_3_00002.webm", ".mp4")).toBe("03_Clip_3_00002.mp4");
+    expect(partFileName(0, 1, "ohne")).toBe("01_ohne.mp4");
   });
 });
