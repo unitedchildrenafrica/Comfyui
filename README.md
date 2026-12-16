@@ -326,6 +326,7 @@ Im Server-Modus mit zwei (oder mehr) passenden Pods erscheint im **Batch**-Modus
 
 - **Passend** ist ein Pod, der verbunden ist, für die Aufgabe eingerichtet wurde (`alles`, bzw. `bilder` für Bilder / `video` für Videos) und unter Setup → Pods nicht von Hand auf die andere Aufgabe festgelegt ist.
 - Vor dem Start prüft der Server **je Pod** die Modelle und LoRAs des Batches und lädt bei Videos die Referenzen hoch. Fehlt einem Pod etwas oder antwortet er nicht, bekommt er nichts und der andere übernimmt alles – die Meldung nach dem Abschicken nennt den Grund („pod-b hat nichts bekommen: Modell fehlt …“). Kann keiner, startet gar nichts.
+- **Schon vor dem Start** steht unter dem eingeschalteten Schalter je Pod, ob er bereit ist („✓ pod-a: bereit“) oder was ihm fehlt („✗ pod-b: bekommt nichts – hier fehlt: xyz.safetensors“). Der häufigste Fall: Ein LoRA wurde nur auf einen Pod geladen. Ist der Download-Link gemerkt (alles, was je über „Modelle laden“ kam), lädt der Knopf **„Fehlende Datei auf pod-b laden“** sie direkt dorthin; die Anzeige springt von selbst auf „bereit“, sobald sie da ist. Ohne gemerkten Link: unter Setup → Modelle laden den Link einfügen und bei „Laden auf“ **„Auf beide Pods“** wählen. (`POST /api/generate/check` – reiht nichts ein.)
 - Nach dem Abschicken steht da, wer wie viel bekommen hat („Verteilt: 20 auf pod-a · 20 auf pod-b“). Fortschritt, Abbrechen und Galerie funktionieren wie bei jedem Batch – der Batch bleibt einer.
 - Einzelne Jobs, „In HD“ und Animationen werden nicht verteilt.
 

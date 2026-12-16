@@ -19,6 +19,9 @@ import { type PodRole, leastLoaded, spreadPods } from "../podRoles";
 import { getQueue } from "./history";
 import { HD_DENOISE, HD_FOLDER, HD_UPSCALE_NODE, type HdMethod, hdPlan, hdScale, hdSettings, pickUpscaleModel } from "../hd";
 import { type ModelLists, jobFolder, remapJobModels, uniqueModels } from "../restore";
+import type { ModelType } from "../modelLinks";
+import { baseName } from "../notes";
+import { findLink, getModelLinks } from "./modelRegistry";
 
 /** Pod, auf dem gerade eingereiht wird (Server-Modus) */
 const podHere = () => (serverMode() ? currentPod()?.id : undefined);
@@ -137,6 +140,47 @@ async function queueOnLanes<P>(lanes: Lane<P>[], names: string[], result: Submit
       }
     }
   }
+}
+
+export interface SpreadCheck {
+  id: string;
+  ok: boolean;
+  /** warum der Pod nichts bekäme */
+  reason?: string;
+  /** Jobs, die schon in seiner Warteschlange stehen */
+  waiting: number;
+  /** Dateien, die dem Pod fehlen – mit gemerktem Link per Tipp nachladbar */
+  missing?: { name: string; type: ModelType; filename: string; url?: string; title?: string }[];
+}
+
+/**
+ * Vor dem Start: Welche Pods könnten diesen Batch annehmen? Prüft je Pod Erreichbarkeit und die
+ * Modelle/LoRAs der Einstellungen – dasselbe, was beim Abschicken entscheidet, wer Jobs bekommt.
+ */
+export async function spreadCheck(kind: "image" | "video", settings: ImageSettings | H3Settings): Promise<SpreadCheck[]> {
+  if (!serverMode()) return [];
+  const ids = spreadPods(getPods(), kind === "video" ? "video" : "bild");
+  const [queue, links] = await Promise.all([getQueue().catch(() => null), getModelLinks().catch(() => ({}))]);
+  return Promise.all(
+    ids.map(async (id): Promise<SpreadCheck> => {
+      const waiting = queue ? [...queue.running, ...queue.pending].filter((e) => e.podId === id).length : 0;
+      try {
+        const missing = await withPod(id, async () => {
+          const lists = kind === "video" ? await videoListsHere() : await imageListsHere();
+          if (kind === "video" && !lists.video.unet?.length) throw new ComfyUnavailableError(undefined, "Pod antwortet nicht oder hat keine Video-Modelle");
+          return remapJobModels({ kind, settings } as JobRecord & { settings: ImageSettings | H3Settings }, lists).missing;
+        });
+        if (!missing.length) return { id, ok: true, waiting };
+        const files = missing.map((m) => {
+          const link = findLink(links, m.name);
+          return { name: m.name, type: m.type, filename: link?.filename ?? baseName(m.name), ...(link ? { url: link.url, title: link.title } : {}) };
+        });
+        return { id, ok: false, reason: missingText(missing), waiting, missing: files };
+      } catch (err) {
+        return { id, ok: false, reason: errorText(err), waiting };
+      }
+    }),
+  );
 }
 
 function spreadSummary<P>(lanes: Lane<P>[], skipped: { id: string; reason: string }[]): SubmitResult["spread"] {

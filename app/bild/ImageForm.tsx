@@ -56,10 +56,11 @@ export function ImageForm() {
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [lastSeed, setLastSeed] = useState<number | null>(null);
   const [failedInfo, setFailedInfo] = useState<string[]>([]);
-  const spread = useSpread("bild");
   const [spreadInfo, setSpreadInfo] = useState<SpreadResult | null>(null);
 
   const s = all[generator];
+  // nur was Dateien auf dem Pod braucht – daran prüft der Schalter „Auf beide Pods verteilen“ vorab jeden Pod
+  const spread = useSpread("bild", { generator: s.generator, checkpoint: s.checkpoint, unet: s.unet, textEncoder: s.textEncoder, vae: s.vae, loras: s.loras, upscale: s.upscale });
   const set = (patch: Partial<ImageSettings>) => setAll((a) => ({ ...a, [generator]: { ...a[generator], ...patch } }));
   const setUp = (patch: Partial<ImageSettings["upscale"]>) => set({ upscale: { ...s.upscale, ...patch } });
 

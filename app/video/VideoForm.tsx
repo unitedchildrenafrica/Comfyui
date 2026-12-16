@@ -40,7 +40,7 @@ export function VideoForm() {
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<{ message: string; nodeErrors?: Record<string, unknown>; comfyDown?: boolean; batchErrors?: { block: number; message: string }[] } | null>(null);
   const [failedInfo, setFailedInfo] = useState<string[]>([]);
-  const spread = useSpread("video");
+  const spread = useSpread("video", { ditModel: s.ditModel, textEncoder: s.textEncoder, loras: s.loras });
   const [spreadInfo, setSpreadInfo] = useState<SpreadResult | null>(null);
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [pasteInfo, setPasteInfo] = useState<string | null>(null);
