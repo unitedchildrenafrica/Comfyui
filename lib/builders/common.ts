@@ -62,14 +62,38 @@ export function scaledSize(width: number, height: number, factor: number, multip
 
 const SEGMENT = /^[A-Za-z0-9_\-.]+$/;
 
-/** Ordner wie "wai" oder "wai/serie1" – keine absoluten Pfade, kein "..". */
+const UMLAUTS: Record<string, string> = { ä: "ae", ö: "oe", ü: "ue", Ä: "Ae", Ö: "Oe", Ü: "Ue", ß: "ss" };
+
+/**
+ * Ordnernamen so umschreiben, dass er als Ordner taugt: Leerzeichen → "_", Umlaute ausgeschrieben,
+ * Apostroph/Anführungszeichen weg, alles andere (Klammern, Komma …) → "_". "Lara's Set (Strand)" →
+ * "Laras_Set_Strand". Bleibt nichts übrig, kommt "" zurück. Unterordner mit "/" bleiben erhalten.
+ */
+export function cleanFolder(folder: string): string {
+  return String(folder ?? "")
+    .split(/[\\/]+/)
+    .map((part) =>
+      part
+        .replace(/[äöüÄÖÜß]/g, (c) => UMLAUTS[c])
+        .normalize("NFKD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/['’‘`´"“”„]/g, "")
+        .replace(/[^A-Za-z0-9_\-.]+/g, "_")
+        .replace(/_+/g, "_")
+        .replace(/^[_.]+|[_.]+$/g, "")
+        .slice(0, 80),
+    )
+    .filter(Boolean)
+    .join("/");
+}
+
+/**
+ * Ordner wie "wai" oder "wai/serie1" – keine absoluten Pfade, kein "..". Namen mit Leerzeichen oder
+ * Sonderzeichen werden umgeschrieben (cleanFolder) statt verworfen – sonst landete das Set unbemerkt
+ * im Standard-Ordner und ließ sich in der Galerie nicht filtern.
+ */
 export function safeFolder(folder: string, fallback: string): string {
-  const parts = folder
-    .trim()
-    .split("/")
-    .filter(Boolean);
-  if (!parts.length || parts.some((p) => !SEGMENT.test(p) || p === "." || p === "..")) return fallback;
-  return parts.join("/");
+  return cleanFolder(folder) || fallback;
 }
 
 export function isSafeName(name: string): boolean {

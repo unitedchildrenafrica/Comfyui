@@ -19,6 +19,7 @@ import { type PodRole, leastLoaded, spreadPods } from "../podRoles";
 import { getQueue } from "./history";
 import { HD_DENOISE, HD_FOLDER, HD_UPSCALE_NODE, type HdMethod, hdPlan, hdScale, hdSettings, pickUpscaleModel } from "../hd";
 import { type ModelLists, jobFolder, remapJobModels, uniqueModels } from "../restore";
+import { cleanFolder } from "../builders/common";
 import type { ModelType } from "../modelLinks";
 import { baseName } from "../notes";
 import { findLink, getModelLinks } from "./modelRegistry";
@@ -239,7 +240,8 @@ async function imageListsHere(): Promise<ModelLists> {
 
 async function submitImageJobsOn(input: ImageSettings, spread: boolean): Promise<SubmitResult> {
   const app = await getAppSettings();
-  const base = { ...input, folder: input.folder.trim() || app.folders[input.generator] };
+  // Ordnername gleich so merken, wie er auf der Platte heißt (Leerzeichen, Klammern … werden umgeschrieben)
+  const base = { ...input, folder: cleanFolder(input.folder) || cleanFolder(app.folders[input.generator]) || input.generator };
   const items = promptItems(base, app.defaultNegative);
   const clientId = getClientId();
 

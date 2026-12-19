@@ -110,6 +110,8 @@ Die App nutzt dafür `CIVITAI_TOKEN` und `HF_TOKEN` aus dem Pod-Template und spe
 
 In der **Galerie** einen Ordner wählen (z. B. `wai`, `anima`, `video`) → **„📦 Ordner als ZIP“**. Die App packt alle Bilder/Videos des Ordners (inkl. Unterordner) direkt aus dem ComfyUI-Ausgabeordner (`OUTPUT_DIR`, Standard `/workspace/ComfyUI/output`). Damit sind auch große Batches komplett dabei. „Alle Ordner“ lädt alles.
 
+**Ordnernamen:** Ein Ordner darf nur aus Buchstaben, Zahlen, `_`, `-` und `.` bestehen. Schreibt man beim Ausgabeordner etwas anderes („Lara's Set (Strand)“), wird der Name umgeschrieben statt verworfen – Leerzeichen und Klammern werden zu `_`, Apostrophe fallen weg, Umlaute werden ausgeschrieben (`Laras_Set_Strand`). Unter dem Feld steht vor dem Start, wie der Ordner heißen wird; so heißt er dann auch im Galerie-Filter.
+
 **Galerie nach Tagen:** Unter der Ordner-Auswahl liegt eine wischbare Tage-Leiste („Alle Tage“, „Heute“, „Gestern“, „Mo 7.12.“ …, jeweils mit Anzahl). Ein Tipp zeigt nur die Bilder und Videos dieses Tages, kombinierbar mit Ordner und Bild/Video. Der Tag zählt in der Zeitzone des Handys. Mit Tag-Filter gibt es **„📦 <Tag> als ZIP“**; „Ordner/Galerie löschen“ ist dann ausgeblendet, damit nicht versehentlich mehr als der Tag gelöscht wird. Zum Löschen eines Tages: Verwalten → „Alle“ → 🗑.
 
 **Galerie verwalten:** „Verwalten“ oben rechts → Bilder/Videos antippen (oder „Alle“) → **⬇** lädt eins direkt bzw. mehrere als ZIP, **🗑** löscht die Auswahl. Im Verwalten-Modus gibt es außerdem **„Ordner … löschen“** (gewählter Ordner) bzw. **„Ganze Galerie löschen“** (Alle Ordner) – zur Sicherheit nur nach Eintippen von `LÖSCHEN`. Im Server-Modus wird auf dem Server gelöscht; der Spiegel holt gelöschte Dateien nicht erneut vom Pod.

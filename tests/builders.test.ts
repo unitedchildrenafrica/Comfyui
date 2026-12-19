@@ -4,7 +4,7 @@ import { buildWorkflow as buildAnima } from "@/lib/builders/anima";
 import { H3_STILL_SECONDS, buildWorkflow as buildH3 } from "@/lib/builders/h3";
 import { KREA2_POSITIVE_NODE, buildWorkflow as buildKrea2 } from "@/lib/builders/krea2";
 import kreaTemplate from "@/workflows/workflow_KREA2_Turbo.json";
-import { validateWorkflow, isRef, type ApiWorkflow } from "@/lib/builders/common";
+import { cleanFolder, validateWorkflow, isRef, type ApiWorkflow } from "@/lib/builders/common";
 import { defaultH3Settings, defaultImageSettings } from "@/lib/defaults";
 import type { ImageSettings } from "@/lib/types";
 
@@ -94,9 +94,21 @@ describe("WAI builder", () => {
     expect(wf["15"].inputs.filename_prefix).toBe("pony/bild_001");
   });
 
-  it("weist unsichere Ordner zurück", () => {
+  it("lässt keinen Pfad aus dem Ausgabeordner heraus", () => {
     const wf = buildWai({ settings: wai({ folder: "../etc" }), prompt, seed: 1 });
-    expect(wf["15"].inputs.filename_prefix).toBe("wai/bild_001");
+    expect(wf["15"].inputs.filename_prefix).toBe("etc/bild_001");
+    for (const folder of ["..", "/", "../..", " ", "()"]) expect(buildWai({ settings: wai({ folder }), prompt, seed: 1 })["15"].inputs.filename_prefix).toBe("wai/bild_001");
+  });
+
+  it("schreibt Ordnernamen mit Leerzeichen, Apostroph und Klammern um statt sie zu verwerfen", () => {
+    const wf = buildWai({ settings: wai({ folder: "Lara's Set (Strand)" }), prompt, seed: 1 });
+    expect(wf["15"].inputs.filename_prefix).toBe("Laras_Set_Strand/bild_001");
+    expect(cleanFolder("Mädchen, Größe 2")).toBe("Maedchen_Groesse_2");
+    expect(cleanFolder("  sets / Lara’s (v2) / ")).toBe("sets/Laras_v2");
+    expect(cleanFolder("café élan")).toBe("cafe_elan");
+    expect(cleanFolder("wai/serie1")).toBe("wai/serie1");
+    expect(cleanFolder("a\\b")).toBe("a/b");
+    expect(cleanFolder("日本")).toBe("");
   });
 });
 

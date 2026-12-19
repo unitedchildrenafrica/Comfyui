@@ -10,7 +10,7 @@ import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, Section, Segmented
 import { useOptions } from "@/hooks/useOptions";
 import { SpreadInfo, type SpreadResult, SpreadToggle, useSpread } from "@/components/SpreadToggle";
 import { parseBatch, type BatchError } from "@/lib/batch";
-import { roundTo, scaledSize } from "@/lib/builders/common";
+import { cleanFolder, roundTo, scaledSize } from "@/lib/builders/common";
 import { APPLY_EVENT, takePendingCharacter } from "@/lib/characterTools";
 import { api, ApiError, IMAGE_FORM_KEY, loadLocal, saveLocal } from "@/lib/client";
 import { ASPECTS, DEFAULT_NEGATIVE, KREA2_ASPECTS, KREA2_LORA_PRESETS, UPSCALE_FACTORS, defaultImageSettings } from "@/lib/defaults";
@@ -497,7 +497,14 @@ export function ImageForm() {
             )}
           </>
         )}
-        <Field label="Ausgabeordner">
+        <Field
+          label="Ausgabeordner"
+          hint={
+            s.folder.trim() && cleanFolder(s.folder) !== s.folder.trim()
+              ? `Wird gespeichert als „${cleanFolder(s.folder) || (appDefaults?.folders[generator] ?? generator)}“ – so heißt der Ordner dann auch in der Galerie. Ordnernamen gehen nur mit Buchstaben, Zahlen, _ und -.`
+              : undefined
+          }
+        >
           <input className="input" value={s.folder} placeholder={appDefaults?.folders[generator] ?? generator} onChange={(e) => set({ folder: e.target.value })} />
         </Field>
       </Section>
