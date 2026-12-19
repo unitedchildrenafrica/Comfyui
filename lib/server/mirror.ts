@@ -288,6 +288,28 @@ export async function forgetMirroredMany(list: { subfolder: string; filename: st
   saveSoon();
 }
 
+/**
+ * Gespiegelte Datei liegt auf dem Server jetzt woanders (in einen anderen Ordner verschoben): Der
+ * Eintrag zieht mit. Der alte Platz gilt als gelöscht, damit der Spiegel die Datei nicht noch einmal
+ * vom Pod holt und sie nicht doppelt in der Galerie steht. false = kein Eintrag unter dem alten Namen.
+ */
+export async function moveMirrored(from: { subfolder: string; filename: string }, to: { subfolder: string; filename: string }): Promise<boolean> {
+  const idx = await index();
+  const m = idx.files[key(from)];
+  if (!m) return false;
+  const now = Date.now();
+  const deletedAt = (idx.deletedAt ??= {});
+  delete idx.files[key(from)];
+  deletedAt[key(from)] = now;
+  if (m.podFilename) deletedAt[key({ subfolder: m.subfolder, filename: m.podFilename })] = now;
+  // podFilename gehört zum alten Ordner auf dem Pod – am neuen Platz gibt es dort kein Gegenstück
+  const { podFilename: _pod, ...rest } = m;
+  idx.files[key(to)] = { ...rest, subfolder: to.subfolder, filename: to.filename };
+  delete deletedAt[key(to)];
+  saveSoon();
+  return true;
+}
+
 /** prompt_ids, deren Ausgaben fertig vom Pod kopiert wurden (die letzten 5000) – bleibt beim Löschen erhalten */
 export async function mirroredPromptIds(): Promise<Set<string>> {
   return new Set((await index()).prompts);

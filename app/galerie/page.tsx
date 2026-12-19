@@ -52,6 +52,10 @@ export default function GalleryPage() {
   const zipForm = useRef<HTMLFormElement>(null);
   // Verwalten → ganze Ordner auswählen und auf einmal löschen
   const [folderPick, setFolderPick] = useState(false);
+  // Sets, deren Ordnername früher verworfen wurde und die deshalb im Standard-Ordner liegen
+  const [stray, setStray] = useState<{ name: string; target: string; from: string[]; count: number }[]>([]);
+  const [strayMsg, setStrayMsg] = useState<string | null>(null);
+  const [strayBusy, setStrayBusy] = useState(false);
   const [pickedFolders, setPickedFolders] = useState<Set<string>>(new Set());
   const [folderStats, setFolderStats] = useState<Record<string, { files: number; bytes: number }>>({});
   // Wasserzeichen beim Herunterladen (nur wenn in den Einstellungen eingerichtet), im Browser gemerkt
@@ -170,6 +174,36 @@ export default function GalleryPage() {
   useEffect(() => {
     loadDiskFolders();
   }, [loadDiskFolders]);
+  const loadStray = useCallback(
+    () =>
+      api<{ sets: typeof stray }>("/api/files?stray=1")
+        .then((r) => setStray(r.sets))
+        .catch(() => {}),
+    [],
+  );
+  useEffect(() => {
+    loadStray();
+  }, [loadStray]);
+  const moveStray = async (set: (typeof stray)[number]) => {
+    setStrayBusy(true);
+    setStrayMsg(null);
+    try {
+      const r = await api<{ moved: number; failed: string[]; folder: string }>("/api/files", { method: "POST", json: { action: "move-set", folder: set.target } });
+      setStrayMsg(
+        `${r.moved} ${r.moved === 1 ? "Bild" : "Bilder"} nach „${r.folder}“ verschoben${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}. Der Ordner steht jetzt in der Auswahl.`,
+      );
+      await Promise.all([loadStray(), loadDiskFolders(folderPick), loadFavs()]);
+      // gleich das verschobene Set zeigen
+      setSelected(new Set());
+      setOpen(null);
+      if ((kind === "all" || kind === "image") && folder !== r.folder) setFolder(r.folder);
+      else await load();
+    } catch (err) {
+      setStrayMsg(`Verschieben fehlgeschlagen: ${(err as Error).message}`);
+    } finally {
+      setStrayBusy(false);
+    }
+  };
   useEffect(() => {
     if (manage && folderPick) loadDiskFolders(true);
   }, [manage, folderPick, loadDiskFolders]);
@@ -474,6 +508,19 @@ export default function GalleryPage() {
           ))}
         </div>
       )}
+      {kind !== "fav" && kind !== "hd" &&
+        stray.map((set) => (
+          <section key={set.target} className="card space-y-2 p-3" data-testid="stray-set">
+            <p className="text-sm text-soft">
+              📁 Das Set „{set.name}“ hat keinen eigenen Ordner: Der Name enthielt Leerzeichen oder Sonderzeichen, darum {set.count === 1 ? "liegt das Bild" : `liegen die ${set.count} Bilder`} in „
+              {set.from.join("“, „")}“.
+            </p>
+            <button type="button" className="btn btn-primary w-full" disabled={strayBusy} onClick={() => moveStray(set)}>
+              {strayBusy ? "Verschiebe …" : `In eigenen Ordner „${set.target}“ verschieben`}
+            </button>
+          </section>
+        ))}
+      {kind !== "fav" && strayMsg && <p className="px-1 text-sm text-soft">{strayMsg}</p>}
       {kind !== "fav" && (
         <Link href="/galerie/neu-generieren" className="block px-1 text-sm text-accent underline">
           ↻ Gelöschte Sets neu generieren

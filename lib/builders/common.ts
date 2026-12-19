@@ -96,6 +96,12 @@ export function safeFolder(folder: string, fallback: string): string {
   return cleanFolder(folder) || fallback;
 }
 
+/** Ordnername, der ohne Umschreiben als Ordner taugt ("wai", "wai/serie1") */
+export function safeFolderName(folder: string): boolean {
+  const parts = folder.trim().split("/").filter(Boolean);
+  return parts.length > 0 && parts.every((p) => SEGMENT.test(p) && p !== "." && p !== "..");
+}
+
 export function isSafeName(name: string): boolean {
   return SEGMENT.test(name) && name !== "." && name !== "..";
 }
