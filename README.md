@@ -333,6 +333,7 @@ Im Server-Modus mit zwei (oder mehr) passenden Pods erscheint im **Batch**-Modus
 - **Schon vor dem Start** steht unter dem eingeschalteten Schalter je Pod, ob er bereit ist („✓ pod-a: bereit“) oder was ihm fehlt („✗ pod-b: bekommt nichts – hier fehlt: xyz.safetensors“). Der häufigste Fall: Ein LoRA wurde nur auf einen Pod geladen. Ist der Download-Link gemerkt (alles, was je über „Modelle laden“ kam), lädt der Knopf **„Fehlende Datei auf pod-b laden“** sie direkt dorthin; die Anzeige springt von selbst auf „bereit“, sobald sie da ist. Ohne gemerkten Link: unter Setup → Modelle laden den Link einfügen und bei „Laden auf“ **„Auf beide Pods“** wählen. (`POST /api/generate/check` – reiht nichts ein.)
 - Nach dem Abschicken steht da, wer wie viel bekommen hat („Verteilt: 20 auf pod-a · 20 auf pod-b“). Fortschritt, Abbrechen und Galerie funktionieren wie bei jedem Batch – der Batch bleibt einer.
 - Einzelne Jobs, „In HD“ und Animationen werden nicht verteilt.
+- **Reihenfolge in der Galerie:** Ein Batch steht in der Galerie als Block und in der Reihenfolge seiner Blöcke (letzter oben, erster unten – so, wie ein einzelner Pod ihn erzeugt hätte), auch wenn ein Pod schneller war und die Bilder durcheinander fertig wurden. Der Block steht dort, wo sein jüngstes Bild nach Zeit stünde; alles ohne Batch bleibt nach Zeit sortiert. Gilt für jeden Batch (Bild, Video, HD), die Reihenfolge kommt aus `DATA_DIR/batches`.
 
 ### Schnitt: Clips sortieren, kürzen und exportieren
 

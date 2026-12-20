@@ -55,6 +55,33 @@ export async function getBatch(id: string): Promise<BatchRecord | null> {
   return readJson<BatchRecord | null>(config.dataPath("batches", `${id}.json`), null);
 }
 
+// Batch-Dateien ändern sich nach dem Schreiben nicht mehr → jede nur einmal lesen
+const gb = globalThis as unknown as { __batchPos?: { seen: Set<string>; pos: Map<string, { id: string; pos: number }> } };
+const batchPos = (gb.__batchPos ??= { seen: new Set(), pos: new Map() });
+
+/** prompt_id → Batch und Platz darin (für die Reihenfolge in der Galerie) */
+export async function batchPositions(): Promise<Map<string, { id: string; pos: number }>> {
+  let names: string[];
+  try {
+    names = (await fs.readdir(config.dataPath("batches"))).filter((n) => n.endsWith(".json"));
+  } catch {
+    return batchPos.pos;
+  }
+  const fresh = names.filter((n) => !batchPos.seen.has(n));
+  for (let i = 0; i < fresh.length; i += 32) {
+    await Promise.all(
+      fresh.slice(i, i + 32).map(async (name) => {
+        const b = await readJson<BatchRecord | null>(config.dataPath("batches", name), null);
+        // halb geschriebene Datei: beim nächsten Mal noch einmal versuchen
+        if (!b || !Array.isArray(b.promptIds)) return;
+        batchPos.seen.add(name);
+        b.promptIds.forEach((id, pos) => batchPos.pos.set(String(id), { id: String(b.id), pos }));
+      }),
+    );
+  }
+  return batchPos.pos;
+}
+
 // --- Presets ------------------------------------------------------------------------
 
 type Presets = Record<string, ImageSettings>;

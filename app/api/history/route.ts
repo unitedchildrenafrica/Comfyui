@@ -6,7 +6,8 @@ import { type MediaFile, getHistory } from "@/lib/server/history";
 import { errorResponse } from "@/lib/server/http";
 import { deletedMap, isDeleted, listMirrored } from "@/lib/server/mirror";
 import { serverMode } from "@/lib/server/podLink";
-import { getJobs } from "@/lib/server/store";
+import { batchPositions, getJobs } from "@/lib/server/store";
+import { afterCursor, galleryCursor, orderGallery } from "@/lib/galleryOrder";
 import { cutExportFiles } from "@/lib/server/cuts";
 import { outputDirAvailable, resolveOutputFile } from "@/lib/server/zip";
 
@@ -23,7 +24,7 @@ const key = (f: { subfolder: string; filename: string }) => `${f.subfolder}/${f.
 
 /**
  * GET /api/history?folder=wai&kind=image|video&day=2026-12-09&tz=Europe/Berlin&limit=300&before=<Cursor>&nohd=1
- * Neueste zuerst, seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
+ * Neueste zuerst (ein Batch bleibt zusammen, in der Reihenfolge seiner Blöcke), seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
  * Bild/Video filtert der Server – sonst fielen ältere Ordner nach ein paar großen Batches aus der Liste.
  * „days“: alle Tage (in der Zeitzone tz) mit Anzahl, nach Ordner/Art gefiltert, aber vor dem Tag-Filter.
  */
@@ -99,17 +100,11 @@ export async function GET(req: NextRequest) {
     }
     const days = [...counts].sort((a, b) => b[0].localeCompare(a[0])).map(([d, count]) => ({ day: d, count }));
     if (day) rows = rows.filter((r) => dayOf.get(r) === day);
-    // feste Reihenfolge (Zeit, dann Pfad), damit der Cursor keine Datei doppelt oder gar nicht liefert
-    const cursorOf = (r: Row) => `${r.timestamp}|${key(r.file)}`;
-    const newerFirst = (a: Row, b: Row) => b.timestamp - a.timestamp || key(a.file).localeCompare(key(b.file));
-    rows.sort(newerFirst);
-    if (before) {
-      // Cursor „Zeit|Pfad“ der letzten gelieferten Datei → alles, was danach kommt
-      const cut = before.indexOf("|");
-      const pivotTime = Number(before.slice(0, cut));
-      const pivotKey = before.slice(cut + 1);
-      rows = rows.filter((r) => r.timestamp < pivotTime || (r.timestamp === pivotTime && key(r.file).localeCompare(pivotKey) > 0));
-    }
+    // Neueste zuerst; ein Batch bleibt zusammen und in Block-Reihenfolge, auch wenn zwei Pods ihn
+    // durcheinander fertig gemacht haben. Feste Reihenfolge, damit der Cursor nichts doppelt liefert.
+    const batches = await batchPositions();
+    orderGallery(rows, (r) => key(r.file), (r) => batches.get(r.promptId));
+    if (before) rows = afterCursor(rows, before, (r) => key(r.file));
     const more = rows.length > limit;
     rows = rows.slice(0, limit);
     const jobs = await getJobs([...new Set(rows.map((r) => r.promptId))]);
@@ -124,7 +119,7 @@ export async function GET(req: NextRequest) {
       seed: jobs[r.promptId]?.seed ?? null,
       hasSettings: !!jobs[r.promptId],
     }));
-    return Response.json({ items, days, canDelete: canCheck, next: more && rows.length ? cursorOf(rows[rows.length - 1]) : null });
+    return Response.json({ items, days, canDelete: canCheck, next: more && rows.length ? galleryCursor(rows[rows.length - 1].timestamp, key(rows[rows.length - 1].file)) : null });
   } catch (err) {
     return errorResponse(err);
   }
