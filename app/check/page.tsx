@@ -2,9 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { MegaDialog, MegaUploads } from "@/components/Mega";
 import { ErrorBox } from "@/components/ui";
 import { type CheckItem, type CheckSet, nextOpen } from "@/lib/check";
 import { api, loadLocal, saveLocal } from "@/lib/client";
+import { type MegaUpload, megaActive } from "@/lib/mega";
 
 const fileUrl = (set: string, name: string, extra: Record<string, string> = {}) => `/api/check/file?${new URLSearchParams({ set, name, ...extra })}`;
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
@@ -41,6 +43,20 @@ export default function CheckPage() {
     setWmOn(loadLocal<boolean>("pf.gallery.wm", false));
     api<{ ready: boolean }>("/api/watermark").then((r) => setWmReady(r.ready), () => {});
   }, [load]);
+
+  // ---------- Mega: Set als Ordner aufs eigene Konto, danach Freigabe-Link ----------
+  const [mega, setMega] = useState<{ set: string; count: number; bytes: number } | null>(null);
+  const [uploads, setUploads] = useState<MegaUpload[]>([]);
+  const loadUploads = useCallback(() => {
+    api<{ uploads: MegaUpload[] }>("/api/mega").then((r) => setUploads(r.uploads), () => {});
+  }, []);
+  useEffect(loadUploads, [loadUploads]);
+  const uploading = uploads.some(megaActive);
+  useEffect(() => {
+    if (!uploading) return;
+    const t = setInterval(loadUploads, 2000);
+    return () => clearInterval(t);
+  }, [uploading, loadUploads]);
 
   const act = async (json: Record<string, unknown>, done?: string) => {
     setBusy(true);
@@ -180,6 +196,24 @@ export default function CheckPage() {
     img.src = fileUrl(review, upcoming.name);
   }, [review, upcoming, current]);
 
+  const megaDialog = mega && (
+    <MegaDialog
+      set={mega.set}
+      count={mega.count}
+      bytes={mega.bytes}
+      wm={wm}
+      onClose={() => setMega(null)}
+      onStarted={(u) => {
+        setMega(null);
+        setUploads((list) => [u, ...list]);
+        setTimeout(loadUploads, 600);
+        setMsg(`☁ „${u.name}“ wird zu Mega hochgeladen – den Link findest du gleich unter Mega-Uploads.`);
+        // aus der Prüfung zurück zur Übersicht: dort steht der Fortschritt
+        if (review !== null) closeReview();
+      }}
+    />
+  );
+
   if (review !== null) {
     const kept = items.filter((i) => i.kept).length;
     return (
@@ -265,6 +299,11 @@ export default function CheckPage() {
                     ⬇ {files(items.length)} als ZIP{wm ? " 💧" : ""}
                   </a>
                 )}
+                {items.length > 0 && (
+                  <button type="button" className="btn btn-ghost h-14 text-lg" onClick={() => setMega({ set: review, count: items.length, bytes: items.reduce((n, i) => n + i.size, 0) })}>
+                    ☁ Zu Mega hochladen{wm ? " 💧" : ""}
+                  </button>
+                )}
                 {history.length > 0 && (
                   <button type="button" className="btn btn-ghost" onClick={undo}>
                     ↩ Letzte Entscheidung zurücknehmen
@@ -313,6 +352,7 @@ export default function CheckPage() {
             </button>
           </div>
         )}
+        {megaDialog}
       </div>
     );
   }
@@ -339,10 +379,11 @@ export default function CheckPage() {
               saveLocal("pf.gallery.wm", e.target.checked);
             }}
           />
-          <span className="flex-1">💧 mit Wasserzeichen herunterladen</span>
+          <span className="flex-1">💧 mit Wasserzeichen herunterladen / hochladen</span>
           <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
         </label>
       )}
+      <MegaUploads uploads={uploads} onChange={loadUploads} />
       {sets === null && !error && <p className="px-1 text-sm text-muted">Lade …</p>}
       {sets?.length === 0 && (
         <div className="card space-y-2 p-4 text-sm text-muted">
@@ -354,7 +395,7 @@ export default function CheckPage() {
             </Link>{" "}
             auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check kopieren</b>. In der Galerie bleibt alles.
           </p>
-          <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter.</p>
+          <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter oder mit ☁ Mega direkt als Ordner auf dein Mega-Konto – mit Link zum Weiterschicken.</p>
         </div>
       )}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -389,14 +430,21 @@ export default function CheckPage() {
                   </span>
                 </span>
               </button>
-              <div className="grid grid-cols-[1fr_1fr_auto] gap-2 px-3 pb-3">
-                <button type="button" className="btn btn-primary" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
+              <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3 pb-3">
+                <button type="button" className="btn btn-primary px-2" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
                   {finished ? "Ansehen" : s.kept ? "▶ Weiter" : "▶ Prüfen"}
                 </button>
                 {s.count ? (
-                  <a className="btn btn-ghost" href={zipUrl(s.name)} download>
+                  <a className="btn btn-ghost px-2" href={zipUrl(s.name)} download>
                     ⬇ ZIP{wm ? " 💧" : ""}
                   </a>
+                ) : (
+                  <span />
+                )}
+                {s.count ? (
+                  <button type="button" className="btn btn-ghost px-2" aria-label={`Set ${s.name} zu Mega hochladen`} onClick={() => setMega({ set: s.name, count: s.count, bytes: s.bytes })}>
+                    ☁ Mega{wm ? " 💧" : ""}
+                  </button>
                 ) : (
                   <span />
                 )}
@@ -428,6 +476,7 @@ export default function CheckPage() {
           );
         })}
       </ul>
+      {megaDialog}
     </main>
   );
 }

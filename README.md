@@ -165,7 +165,7 @@ Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; B
 
 **LoRA-Reihenfolge:** Überall, wo LoRAs zur Auswahl stehen, kommen die zuletzt über die App heruntergeladenen zuerst (Datum aus `model-links.json`), danach alle übrigen alphabetisch.
 
-### Check ✅: Sets aussortieren und herunterladen
+### Check ✅: Sets aussortieren, herunterladen oder zu Mega hochladen
 
 Tab **✅ Check** (ganz rechts, neben Fotos). Fertige Sets werden aus der Galerie dorthin kopiert: **Galerie → Verwalten** →
 
@@ -175,7 +175,17 @@ Tab **✅ Check** (ganz rechts, neben Fotos). Fertige Sets werden aus der Galeri
 
 Die Dateien **bleiben in der Galerie** und liegen zusätzlich als Kopie in `DATA_DIR/check/<Set>/` – im Server-Modus auf dem Server, unabhängig vom Pod. Dasselbe nochmal schicken verdoppelt nichts: Was schon im Set liegt oder dort aussortiert wurde, wird übersprungen.
 
-Im Check-Tab steht jedes Set als Karte mit Fortschritt, **▶ Prüfen**, **⬇ ZIP** und 🗑. „Prüfen“ zeigt ein Bild (oder Video) nach dem anderen: **✗ rot = aussortieren**, **✓ grün = behalten**. Am Handy liegen die Knöpfe unten am Daumen, am iPad/quer rechts neben dem Bild. Wischen geht auch (links = ✗, rechts = ✓), ebenso Tastatur (← / → , Z = zurück). **↩ Zurück** nimmt die letzte Entscheidung zurück, **Später ›** überspringt. Die Prüfung lässt sich jederzeit schließen und später fortsetzen. **⬇ ZIP** gibt es in der Karte, während der Prüfung oben rechts und am Ende – enthalten ist immer alles, was nicht aussortiert wurde (auf Wunsch mit 💧 Wasserzeichen).
+Im Check-Tab steht jedes Set als Karte mit Fortschritt, **▶ Prüfen**, **⬇ ZIP**, **☁ Mega** und 🗑. „Prüfen“ zeigt ein Bild (oder Video) nach dem anderen: **✗ rot = aussortieren**, **✓ grün = behalten**. Am Handy liegen die Knöpfe unten am Daumen, am iPad/quer rechts neben dem Bild. Wischen geht auch (links = ✗, rechts = ✓), ebenso Tastatur (← / → , Z = zurück). **↩ Zurück** nimmt die letzte Entscheidung zurück, **Später ›** überspringt. Die Prüfung lässt sich jederzeit schließen und später fortsetzen. **⬇ ZIP** gibt es in der Karte, während der Prüfung oben rechts und am Ende – enthalten ist immer alles, was nicht aussortiert wurde (auf Wunsch mit 💧 Wasserzeichen).
+
+**☁ Mega – Set als Ordner aufs eigene Mega-Konto, mit Link für den Kunden:** In der Set-Karte (und am Ende der Prüfung) auf **☁ Mega** tippen.
+
+1. Beim ersten Mal mit dem Mega-Konto anmelden (E-Mail, Passwort, bei eingeschalteter Zwei-Faktor-Anmeldung der 6-stellige Code). Gespeichert wird nur die Sitzung in `DATA_DIR/mega-session.json` (nur für den App-Nutzer lesbar), nie das Passwort. „… trennen“ unten im Fenster meldet wieder ab.
+2. Ordnernamen prüfen, den Zielordner durchklicken (**+ Neuer Ordner hier** legt einen an), **Hier hochladen**. Der letzte Zielordner wird gemerkt.
+3. Der Upload läuft auf dem Server weiter, auch wenn die Seite zu ist. Unter **☁ Mega-Uploads** steht der Fortschritt und am Ende der **Freigabe-Link** mit **📋 Link kopieren**. Jeder mit dem Link kann den Ordner ansehen und herunterladen, ohne Mega-Konto. Die Liste behält die letzten 50 Uploads.
+
+Hochgeladen wird, was noch im Set liegt (Aussortiertes nicht), als einzelne Dateien – nichts muss entpackt werden. Ist 💧 Wasserzeichen an, bekommen die Bilder es auch hier. Bilder gehen mit Vorschaubild hoch, damit der Kunde im Ordner Bilder statt grauer Symbole sieht. Liegt eine Datei mit gleichem Namen schon im Mega-Ordner, wird sie übersprungen: **nochmal auf ☁ Mega mit gleichem Namen und Ziel setzt einen abgebrochenen Upload fort.** Immer nur ein Upload zur Zeit, weitere warten. Bei Mega wird nie etwas gelöscht oder überschrieben – Aufräumen passiert in Mega selbst. Ein Neustart der App bricht einen laufenden Upload ab (steht dann als „abgebrochen“ in der Liste).
+
+Technik: Bibliothek `megajs` (inoffiziell – Mega bietet dafür keine offizielle Schnittstelle). **Lokal testen ohne Mega:** `MEGA_FAKE_DIR=/tmp/mega` setzen, dann landen die „Uploads“ in diesem Ordner (Anmeldung: beliebige E-Mail, Passwort `test`; Passwort `2fa` verlangt den Code `123456`).
 
 Aussortierte Dateien liegen noch 7 Tage im Papierkorb des Sets (`.trash`), danach löscht die App sie; „tippen zum endgültigen Löschen“ leert ihn sofort. 🗑 an der Karte löscht das ganze Set.
 
