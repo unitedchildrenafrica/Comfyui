@@ -14,6 +14,20 @@ const SETUP_LORAS: [string, string][] = [
   // Krea-2-LoRAs stehen schon in BUILTIN_MODEL_LINKS (lib/server/modelRegistry.ts)
   // Video (MiniMax H3)
   ["MysticXXXV4.safetensors", "3266628?fileId=3150341"],
+  // Motion-LoRAs für „Bild animieren“ (H3), liegen in loras/MiniMaxH3 – siehe H3A_LORAS in lib/animateH3.ts
+  ["H3_Slop_Twerk_LoRa_V0.2_epoch_6.safetensors", "3283175?fileId=3167429"],
+  ["ass_jiggle_H3_i2v_v1.0.safetensors", "3255024?fileId=3138092"],
+  ["breastplayjiggle_h3_v2.safetensors", "3278283?fileId=3162350"],
+  ["MessyBlowjob_v1_H3.safetensors", "3399472?fileId=3289886"],
+  ["thr0at_H3_AV_v2-000100.safetensors", "3399886?fileId=3290337"],
+  ["IcySlap_v1.safetensors", "3290857?fileId=3175333"],
+];
+
+/**
+ * Video-LoRAs, die das Setup früher geladen hat. Neue Pods bekommen sie nicht mehr; der Link bleibt,
+ * damit alte Clips (z. B. „In HD neu erstellen“) sie bei Bedarf mit einem Tipp nachladen können.
+ */
+const FORMER_SETUP_LORAS: [string, string][] = [
   ["VideoReasoning.safetensors", "3220766?fileId=3102749"],
   ["DoggyStyleLegUp.safetensors", "3303351?fileId=3190549"],
   ["CowGirlBehind.safetensors", "3311202?fileId=3196509"],
@@ -24,6 +38,7 @@ const SETUP_LORAS: [string, string][] = [
   ["CumOnFace.safetensors", "3202064?fileId=3083352"],
   ["FingeringSelf.safetensors", "3342542?fileId=3229287"],
 ];
+export const FORMER_SETUP_LORA_LINKS: { filename: string; url: string }[] = FORMER_SETUP_LORAS.map(([filename, p]) => ({ filename, url: `${CV}/${p}` }));
 
 const HF = "https://huggingface.co";
 

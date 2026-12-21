@@ -194,6 +194,19 @@ Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie b
 - **Vorlagen mit Grok:** Anleitung zum Kopieren in [`docs/grok-animieren.md`](docs/grok-animieren.md). Grok liefert einen JSON-Block, den „📋 Vorlage einfügen“ übernimmt. LoRAs mit Link, die auf dem Pod fehlen, lassen sich mit einem Tipp über die Modelle-Seite nachladen.
 - Workflow: `workflows/WAN22_I2V.json`, Builder: `lib/builders/wan.ts`. Gerechnet wird auf dem Video-Pod; der braucht VideoHelperSuite (Setup „video“ oder „alles“).
 
+### 6f. Bild animieren mit MiniMax H3 (Image-to-Video, Motion-LoRAs)
+
+Oben auf der Seite **Bild animieren** steht ein Umschalter **WAN 2.2 | MiniMax H3**. Die zuletzt gewählte Engine bleibt gemerkt, darunter steht je Engine „bereit“ oder „fehlt: …“. Wan bleibt, wie es war. Die H3-Seite hat ein eigenes Formular:
+
+- **Workflow:** der bestehende H3-Export (`workflows/MiniMaxH3WF.json`) im Director-Modus **I2VA** – das Startbild ist das erste Frame (Timeline-Slot 0). Dazu der LoRA-Stack und vor dem Guider die Node `MiniMaxH3SigmaShift`. Code: `lib/animateH3.ts`, `lib/builders/h3.ts` (Feld `sigmaShift`), `lib/server/animateH3.ts`.
+- **Modell:** `10Eros_Max_h3_8stepTURBO_beta7_int8HQ` (Turbo eingebaut, keine Turbo-LoRA), 8 Schritte, Sigma-Shift 6/4, euler/simple, ohne CFG. Alle Werte lassen sich im Formular ändern; die Modellseite von beta7 nennt als Start 12/3.
+- **Auflösung:** aus dem Startbild, kurze Seite 768, beide Seiten durch 32 teilbar. Dauer 2–15 s, 24 fps, mit Ton. Die Clips liegen unter `animieren/<Datum>/`.
+- **Presets:** ein Tipp setzt LoRA, Stärke und Trigger – je eins für Slop Twerk, Ass Jiggle, Breast Play & Jiggle, Messy Blowjob, Throat Time, Icy Ass Spank, dazu „Jiggle + Twerk“ und „Blowjob + Throat“ (je 0.7). Die Werte stehen in `H3A_LORAS` / `H3A_PRESETS`.
+- **LoRAs:** angeboten werden nur H3-LoRAs (Ordner `loras/MiniMaxH3/` und Mystic XXX V4), je mit Schalter und Stärke 0–2. Höchstens zehn gleichzeitig, so viele Plätze hat der LoRA-Stack im Workflow.
+- **⬇ Modelle laden** (nur H3): fehlende Modelle und die sechs Motion-LoRAs nach `…/MiniMaxH3/`, unter dem Originalnamen. Vorher fragt die App den Pod, was schon da ist, zeigt den freien Speicher und warnt, wenn danach weniger als 20 GB frei bleiben. Wan-Dateien lädt dieser Knopf nicht, und der Wan-Knopf lädt nichts von H3.
+- **Workflow gegen den Pod prüfen:** baut den Workflow, vergleicht Node-Klassen, Eingänge und Dateien mit `/object_info` des Video-Pods und bietet das Ergebnis als API-JSON zum Speichern an. Fehlt eine Node, nennt die Seite den Befehl `bash /workspace/setup.sh video`.
+- **Neue Pods:** `pod/setup.sh video` lädt an Video-LoRAs nur noch Mystic XXX V4 und die sechs Motion-LoRAs. Die früheren Setup-LoRAs bleiben als Link unter „Modelle“ nachladbar, falls ein alter Clip sie braucht.
+
 ### 7. Server-Modus: App dauerhaft auf eigenem Server (z. B. one.com)
 
 Die App läuft dann **immer** auf deinem Server unter `https://comfy.comfyusel.uk`, auch ohne Pod. Der GPU-Pod rechnet nur und meldet sich beim Start selbst an. Fertige Bilder und Videos werden **automatisch auf den Server kopiert**. Galerie, Favoriten, ZIP und Löschen funktionieren deshalb auch, wenn gerade kein Pod läuft. „Modelle laden“ wird an den Pod weitergereicht.
@@ -377,4 +390,5 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Ref-Bibliothek: Ordner-Upload am iPhone/iPad (Ordner-Picker und ZIP aus „Dateien“), großer Ordner mit 100+ Bildern
 - [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
 - [ ] Animieren: Lightning 1022 + NAG auf dem Pod testen (Bewegung, Mund, Zeit pro Clip)
+- [ ] Animieren mit MiniMax H3: erster Lauf auf dem Pod – „Workflow prüfen“, 5-s-Testclip, Shift 6/4 gegen 12/3, Stärken der Motion-LoRAs auf 10Eros
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

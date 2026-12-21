@@ -16,6 +16,9 @@ export interface H3JobInput {
 
 /** Node-ID des HD-Durchgangs */
 export const HIRES_NODE = "9700";
+/** Node-ID des Sigma-Shifts (nur wenn settings.sigmaShift gesetzt ist) */
+export const SHIFT_NODE = "9620";
+export const SHIFT_CLASS = "MiniMaxH3SigmaShift";
 export const H3_MAX_LORAS = 10;
 export const H3_MAX_IMAGES = 9;
 export const H3_MAX_AUDIO = 3;
@@ -132,12 +135,22 @@ export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInp
   });
   node(wf, "2678").inputs.stack_data = JSON.stringify(slots);
 
+  // Sigma-Shift: Modell hinter dem LoRA-Stack verschieben, nur für den Guider. Der Scheduler bleibt
+  // am unverschobenen Modell – so verdrahten es die DaSiWa-Workflows (Beispiel „H3 Throat Time“ auf
+  // Civitai, dort mit 12/3). Vorschau und Guider hängen danach am verschobenen Modell.
+  let guiderModel: [string, number] = ["2678", 0];
+  if (s.sigmaShift) {
+    wf[SHIFT_NODE] = { class_type: SHIFT_CLASS, inputs: { shift_video: s.sigmaShift.video, shift_audio: s.sigmaShift.audio, model: ["2678", 0] } };
+    guiderModel = [SHIFT_NODE, 0];
+    node(wf, "2737").inputs.model = guiderModel;
+  }
+
   if (s.still) {
     // Kein Video: RIFE, Ton, Video-Datei und Continuity-Publish (braucht die Video-Datei) fallen weg.
     removeNodes(wf, ["1512:2714", "1512:2715", "1512:2717", "1512:2782", "2568", "2797"]);
     if (!s.livePreview) {
       removeNodes(wf, ["2737"]);
-      node(wf, "1512:2592").inputs.model = ["2678", 0];
+      node(wf, "1512:2592").inputs.model = guiderModel;
     }
     // Der Take hat je nach Frame-Raster ein paar fast gleiche Frames – nur den ersten behalten
     // (bei H3 der sauberste, weil er im Latent allein steht)
@@ -156,7 +169,7 @@ export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInp
   }
   if (!s.livePreview) {
     removeNodes(wf, ["2737"]);
-    node(wf, "1512:2592").inputs.model = ["2678", 0];
+    node(wf, "1512:2592").inputs.model = guiderModel;
   }
   if (hires) {
     // Zweiter Durchgang zwischen Sampler und Decode: Das fertige Video+Audio-Latent wird hochskaliert
@@ -184,7 +197,9 @@ export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInp
   node(wf, "2568").inputs.quality = s.quality;
   // Clip-Name als Dateiname (der Video-Node hängt _00001, _00002 … an), Ordner bleibt nach Datum
   const clip = safeClipName(s.clipName ?? "");
-  if (clip || folder) node(wf, "2568").inputs.filename_prefix = `${folder || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
+  // „Bild animieren“ (H3) legt seine Clips neben die Wan-Animationen
+  const out = folder || (s.animate ? "animieren" : "");
+  if (clip || out) node(wf, "2568").inputs.filename_prefix = `${out || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
   // „Auto“ wählt bei DaSiWa zuerst AV1 – das importiert die iPhone-Fotos-App nicht.
   // Deshalb standardmäßig H.264 8-bit mit AAC in MP4 (Werte aus _CODEC_OPTIONS usw.).
   if (s.videoCodec !== "Auto") {

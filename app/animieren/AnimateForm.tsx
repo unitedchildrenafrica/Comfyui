@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { PasteButton } from "@/components/PasteButton";
@@ -47,7 +47,8 @@ function imageDims(src: string): Promise<{ width: number; height: number }> {
   });
 }
 
-export function AnimateForm() {
+/** Wan 2.2. `top` = Engine-Umschalter der Seite, `onModelsChanged` = Modelle wurden geladen */
+export function AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onModelsChanged?: () => void } = {}) {
   const params = useSearchParams();
   const [s, setS] = useState<AnimateSettings>(defaultAnimateSettings);
   const [loaded, setLoaded] = useState(false);
@@ -165,9 +166,12 @@ export function AnimateForm() {
   // Sobald alle Downloads durch sind, den Pod neu fragen
   const wasDownloading = useRef(false);
   useEffect(() => {
-    if (wasDownloading.current && !downloading) loadStatus(true);
+    if (wasDownloading.current && !downloading) {
+      loadStatus(true);
+      onModelsChanged?.();
+    }
     wasDownloading.current = downloading;
-  }, [downloading, loadStatus]);
+  }, [downloading, loadStatus, onModelsChanged]);
 
   const loadModels = async () => {
     setDlErrors([]);
@@ -361,6 +365,7 @@ export function AnimateForm() {
 
   if (statusError?.comfyDown && !status) return (
     <main className="page">
+      {top}
       <ComfyDown onRetry={() => loadStatus(true)} />
     </main>
   );
@@ -373,6 +378,7 @@ export function AnimateForm() {
           ← Video
         </Link>
       </div>
+      {top}
       <p className="text-sm text-muted">Wan 2.2 · Bild hochladen, Vorlage wählen, fertig. Ergebnis als MP4 und GIF.</p>
 
       {statusError && !statusError.comfyDown && <ErrorBox>{statusError.message}</ErrorBox>}

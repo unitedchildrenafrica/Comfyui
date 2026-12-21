@@ -14,10 +14,10 @@ export function GET(req: NextRequest) {
   return Response.json({ downloads: listDownloads() });
 }
 
-/** { items: [{ url, type, filename, sizeBytes, title? }] } – jede Datei ein eigener Download */
+/** { items: [{ url, type, filename, sizeBytes, title?, subfolder? }] } – jede Datei ein eigener Download */
 export async function POST(req: NextRequest) {
   const raw = await req.text();
-  let items: { url: string; type: ModelType; filename: string; sizeBytes?: number | null; title?: string; use?: "image" | "video" | "krea2" }[] | undefined;
+  let items: { url: string; type: ModelType; filename: string; sizeBytes?: number | null; title?: string; use?: "image" | "video" | "krea2"; subfolder?: string }[] | undefined;
   try {
     items = (JSON.parse(raw) as { items?: typeof items }).items;
   } catch {}

@@ -13,6 +13,20 @@ export const LORA_USES: LoraUse[] = ["image", "video", "both", "krea2"];
 export const SETUP_IMAGE_LORAS = ["incase_style.safetensors", "expressiveH.safetensors", "gothic_neon.safetensors", "disney_princesses.safetensors"];
 export const SETUP_VIDEO_LORAS = [
   "MysticXXXV4.safetensors",
+  // Motion-LoRAs für „Bild animieren“ (H3), in loras/MiniMaxH3
+  "H3_Slop_Twerk_LoRa_V0.2_epoch_6.safetensors",
+  "ass_jiggle_H3_i2v_v1.0.safetensors",
+  "breastplayjiggle_h3_v2.safetensors",
+  "MessyBlowjob_v1_H3.safetensors",
+  "thr0at_H3_AV_v2-000100.safetensors",
+  "IcySlap_v1.safetensors",
+  "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
+  "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+  "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+];
+
+/** Video-LoRAs, die das Setup früher geladen hat – liegen auf älteren Pods noch und bleiben Video-LoRAs */
+export const FORMER_SETUP_VIDEO_LORAS = [
   "VideoReasoning.safetensors",
   "DoggyStyleLegUp.safetensors",
   "CowGirlBehind.safetensors",
@@ -22,9 +36,6 @@ export const SETUP_VIDEO_LORAS = [
   "MaleAnatomy.safetensors",
   "CumOnFace.safetensors",
   "FingeringSelf.safetensors",
-  "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
-  "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
-  "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
 ];
 
 /** Krea-2-LoRAs aus pod/setup.sh (Abschnitt „Bilder: Krea 2“) */
@@ -34,13 +45,13 @@ export const SETUP_KREA_LORAS: string[] = [];
 
 const KREA_FOLDER = /^krea2?$/i;
 const KREA_NAME = /krea/i;
-const VIDEO_FOLDER = /^(video|videos|vid|h3|minimax)$/i;
+const VIDEO_FOLDER = /^(video|videos|vid|h3|minimax|minimaxh3)$/i;
 const IMAGE_FOLDER = /^(bild|bilder|image|images|img|sdxl|pony|illustrious|wai|anima)$/i;
 const VIDEO_NAME = /minimax|(^|[_\-.\s])h3([_\-.\s]|$)|ltx|wan2|wan_2|hunyuan/i;
 
 const lower = (list: string[]) => new Set(list.map((n) => n.toLowerCase()));
 const KNOWN_IMAGE = lower(SETUP_IMAGE_LORAS);
-const KNOWN_VIDEO = lower(SETUP_VIDEO_LORAS);
+const KNOWN_VIDEO = lower([...SETUP_VIDEO_LORAS, ...FORMER_SETUP_VIDEO_LORAS]);
 const KNOWN_KREA = lower(SETUP_KREA_LORAS);
 
 /**

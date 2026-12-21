@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { MODEL_TYPES, type ModelType } from "../modelLinks";
 import { baseName, stripTokens } from "../notes";
-import { SETUP_LORA_LINKS } from "../setupLinks";
+import { FORMER_SETUP_LORA_LINKS, SETUP_LORA_LINKS } from "../setupLinks";
 import { config } from "./config";
 
 // Merkliste: Jede Datei, die einmal über „Modelle laden“ kam, behält ihren Download-Link.
@@ -42,6 +42,7 @@ export const BUILTIN_MODEL_LINKS: ModelLink[] = ([
   { filename: "Minimax-h3_Singularity_128spect-fro95_lora.safetensors", type: "lora", url: `${HF_SING_LORA}/Minimax-h3_Singularity_128spect-fro95_lora.safetensors`, title: "Singularity-LoRA (H3, Rang 128)", savedAt: 0 },
   // LoRAs, die pod/setup.sh lädt – damit alle LoRA-Links an einer Stelle stehen
   ...SETUP_LORA_LINKS.map((l) => ({ ...l, type: "lora" as const, title: "aus dem Pod-Setup", savedAt: 0 })),
+  ...FORMER_SETUP_LORA_LINKS.map((l) => ({ ...l, type: "lora" as const, title: "früher im Pod-Setup (wird nicht mehr automatisch geladen)", savedAt: 0 })),
 ] as ModelLink[]).map((l) => ({ ...l, builtin: true }));
 
 async function storedLinks(): Promise<Record<string, ModelLink>> {

@@ -1,10 +1,10 @@
 import { Suspense } from "react";
-import { AnimateForm } from "./AnimateForm";
+import { AnimateSwitch } from "./AnimateSwitch";
 
 export default function AnimatePage() {
   return (
     <Suspense>
-      <AnimateForm />
+      <AnimateSwitch />
     </Suspense>
   );
 }

@@ -255,17 +255,26 @@ function authedUrl(raw: string): { url: string; headers: Record<string, string> 
   return { url: u.toString(), headers };
 }
 
-export async function startDownload(input: { url: string; type: ModelType; filename: string; sizeBytes?: number | null }): Promise<DownloadJob> {
+/** Ein Unterordner im Modellordner (z. B. „MiniMaxH3“) – nur ein Segment aus Buchstaben, Ziffern, _ und - */
+export function cleanSubfolder(sub: unknown): string {
+  return typeof sub === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(sub) ? sub : "";
+}
+
+export async function startDownload(input: { url: string; type: ModelType; filename: string; sizeBytes?: number | null; subfolder?: string }): Promise<DownloadJob> {
   const filename = sanitizeModelFilename(input.filename);
   if (!filename) throw new Error(`Ungültiger Dateiname „${input.filename}“ (Endung .safetensors/.pth/… nötig)`);
   if (!MODEL_TYPES[input.type]) throw new Error("Unbekannter Typ");
-  const folder = MODEL_TYPES[input.type].folder;
-  const dir = path.join(config.modelsDir, folder);
+  const base = MODEL_TYPES[input.type].folder;
+  const sub = cleanSubfolder(input.subfolder);
+  const folder = sub ? `${base}/${sub}` : base;
+  const dir = path.join(config.modelsDir, base, sub);
   const dest = path.join(dir, filename);
-  if (!dest.startsWith(path.join(config.modelsDir, folder) + path.sep)) throw new Error("Ungültiger Pfad");
+  if (!dest.startsWith(path.join(config.modelsDir, base) + path.sep)) throw new Error("Ungültiger Pfad");
 
   await fs.mkdir(dir, { recursive: true });
   if (await fs.stat(dest).then(() => true, () => false)) throw new Error(`${folder}/${filename} gibt es schon`);
+  // Liegt die Datei schon direkt im Hauptordner, nicht noch einmal in den Unterordner laden
+  if (sub && (await fs.stat(path.join(config.modelsDir, base, filename)).then(() => true, () => false))) throw new Error(`${base}/${filename} gibt es schon`);
   for (const { job } of jobs.values())
     if (job.status === "running" && job.folder === folder && job.filename === filename) throw new Error("Läuft schon");
 

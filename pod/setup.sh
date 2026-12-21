@@ -403,20 +403,20 @@ if want video; then
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors" "$M/vae/minimax_h3_audio_vae_fp32.safetensors"
 
   step "7b. Video: LoRAs"
-  while read -r name id fid; do
+  # Nur noch Mystic XXX V4 und die sechs Motion-LoRAs für „Bild animieren“ (MiniMax H3). Die Motion-
+  # LoRAs liegen unter ihrem Originalnamen von Civitai in loras/MiniMaxH3 – dieselbe Liste wie
+  # H3A_LORAS in lib/animateH3.ts. Zeile: <datei> <versions-id> <datei-id> [unterordner]
+  while read -r name id fid sub; do
     [ -z "$name" ] && continue
-    civ "$id?fileId=$fid" "$M/loras" "$name"
+    civ "$id?fileId=$fid" "$M/loras${sub:+/$sub}" "$name"
   done <<'LORAS'
 MysticXXXV4.safetensors 3266628 3150341
-VideoReasoning.safetensors 3220766 3102749
-DoggyStyleLegUp.safetensors 3303351 3190549
-CowGirlBehind.safetensors 3311202 3196509
-AIOSEXLora.safetensors 3268303 3152083
-POVDoggyStyle.safetensors 3300169 3185098
-MalePenis.safetensors 3247473 3130327
-MaleAnatomy.safetensors 3250559 3133640
-CumOnFace.safetensors 3202064 3083352
-FingeringSelf.safetensors 3342542 3229287
+H3_Slop_Twerk_LoRa_V0.2_epoch_6.safetensors 3283175 3167429 MiniMaxH3
+ass_jiggle_H3_i2v_v1.0.safetensors 3255024 3138092 MiniMaxH3
+breastplayjiggle_h3_v2.safetensors 3278283 3162350 MiniMaxH3
+MessyBlowjob_v1_H3.safetensors 3399472 3289886 MiniMaxH3
+thr0at_H3_AV_v2-000100.safetensors 3399886 3290337 MiniMaxH3
+IcySlap_v1.safetensors 3290857 3175333 MiniMaxH3
 LORAS
 
   step "7b2. Video: weitere Modelle der Schnellwahl"

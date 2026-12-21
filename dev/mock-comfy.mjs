@@ -16,14 +16,14 @@ const NODES = {
   VAELoader: { vae_name: combo([...(process.env.MOCK_WAN ? ["wan_2.1_vae.safetensors"] : []), "sdxl_vae.safetensors", "qwen_image_vae.safetensors", "MiniMaxH3/minimax_h3_video_vae_fp16.safetensors", "MiniMaxH3/minimax_h3_video_vae_int8_convrot.safetensors", "MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors"]) },
   UpscaleModelLoader: { model_name: combo(["4x_foolhardy_Remacri.pth", "4x-UltraSharp.pth", "2x-AnimeSharpV4_RCAN.safetensors"]) },
   KSampler: { sampler_name: combo(["euler", "euler_ancestral", "dpmpp_2m"]), scheduler: combo(["normal", "karras", "simple"]) },
-  UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "krea2_turbo_fp8_scaled.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", ...(process.env.MOCK_H3_V2 ? [] : ["Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors"]), ...(process.env.MOCK_H3_V2 || process.env.MOCK_H3_BOTH ? ["Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors"] : []), ...(process.env.MOCK_H3_BOTH ? ["10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors"] : []), ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : [])]) },
+  UNETLoader: { unet_name: combo(["anima-base-v1.0.safetensors", "krea2_turbo_fp8_scaled.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", ...(process.env.MOCK_H3_V2 ? [] : ["Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors"]), ...(process.env.MOCK_H3_V2 || process.env.MOCK_H3_BOTH ? ["Minimax-h3_Singularity_ref2va_v2_pruned_int8.safetensors"] : []), ...(process.env.MOCK_H3_BOTH ? ["10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors"] : []), ...(process.env.MOCK_H3A ? ["MiniMaxH3/10Eros_Max_h3_8stepTURBO_beta7_int8HQ.safetensors"] : []), ...(process.env.MOCK_WAN ? ["wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors", "wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors"] : [])]) },
   CLIPLoader: {
     clip_name: combo(["qwen_3_06b_base.safetensors", "qwen3vl_4b_fp8_scaled.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", ...(process.env.MOCK_WAN ? ["umt5_xxl_fp8_e4m3fn_scaled.safetensors"] : [])]),
     // MOCK_OLD_COMFY=1: ComfyUI ohne Krea-2-Unterstützung
     type: combo(["stable_diffusion", "qwen_image", ...(process.env.MOCK_OLD_COMFY ? [] : ["krea2"])]),
   },
   KSamplerSelect: { sampler_name: combo(["euler", "res_multistep", "lcm"]) },
-  BasicScheduler: { scheduler: combo(["normal", "simple", "beta"]) },
+  BasicScheduler: { scheduler: combo(["normal", "simple", "beta"]), steps: ["INT"], model: ["MODEL"] },
   ModelSamplingAuraFlow: {},
   // ADetailer (Impact Pack / Subpack) – mit MOCK_NO_IMPACT=1 weglassen
   ...(process.env.MOCK_NO_IMPACT
@@ -46,14 +46,23 @@ const NODES = {
       ...(process.env.MOCK_WAN ? ["wan2.2_i2v_A14b_high_noise_lora_rank64_lightx2v_4step_1022.safetensors", "wan2.2_i2v_A14b_low_noise_lora_rank64_lightx2v_4step_1022.safetensors", "wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors"] : []),
     ]),
   },
-  MiniMaxH3Director: { mode: combo(["T2VA", "I2VA", "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]), ref_image_size: combo(["match", "max"]) },
+  // MOCK_NO_I2VA=1: alter Director ohne I2VA
+  MiniMaxH3Director: {
+    mode: combo(["T2VA", ...(process.env.MOCK_NO_I2VA ? [] : ["I2VA"]), "FL2VA", "L2VA", "REF2VA", "Image Inpaint"]),
+    ref_image_size: combo(["match", "max"]),
+    ...Object.fromEntries(["prompt", "width", "height", "duration", "frame_rate", "timeline_data", "builder_state", "fl2va_model", "ref2va_model"].map((k) => [k, ["STRING"]])),
+  },
+  // „Bild animieren“ mit H3: Sigma-Shift-Node (MOCK_NO_SHIFT=1 = fehlt)
+  ...(process.env.MOCK_NO_SHIFT ? {} : { MiniMaxH3SigmaShift: { model: ["MODEL"], shift_video: ["FLOAT"], shift_audio: ["FLOAT"] } }),
+  DaSiWa_LTX2LoraLoader: { model: ["MODEL"], clip: ["CLIP"], stack_data: ["STRING"], model_type: combo(["Basic", "LTX-2.3"]) },
+  DaSiWa_SeedControl: { seed_value: ["INT"], seed_control_state: ["STRING"] },
   FrameInterpolationModelLoader: { model_name: combo(["rife_v4.26.safetensors"]) },
   // „In HD neu erstellen“: MOCK_NO_UPSCALE=1 = Node fehlt, MOCK_NO_UPSCALER=1 = nur „interpolation“
   ...(process.env.MOCK_NO_UPSCALE ? {} : { DaSiWaH3TiledUpscale: { upscale_model: combo(["interpolation", ...(process.env.MOCK_NO_UPSCALER ? [] : ["minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors"])]) } }),
   FrameInterpolate: {},
   WanVideoNAG: { input_type: combo(["default", "batched"]) },
   ...Object.fromEntries(
-    ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWa_LTX2LoraLoader", "DaSiWa_SeedControl", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
+    ["MiniMaxH3DirectorGuide", "DaSiWa_EnhancedVideoCombine", "DaSiWaH3ContinuityAppend", "DaSiWaH3ContinuityPublish", "ModelPreviewOverrideKJ"].map((n) => [n, {}]),
   ),
 };
 const KNOWN = new Set([
@@ -229,7 +238,8 @@ const server = http.createServer(async (req, res) => {
   if (p === "/embeddings") return json(res, process.env.MOCK_NO_EMBEDDINGS ? [] : ["EasyNegative", "EasyNegativeV2", "badhandv4", "sd15/FastNegativeV2", "ng_deepnegative_v1_75t"]);
   if (p.startsWith("/object_info/")) {
     const cls = decodeURIComponent(p.slice("/object_info/".length));
-    return json(res, NODES[cls] ? { [cls]: { input: { required: NODES[cls] } } } : {});
+    // wie ComfyUI: jede bekannte Klasse hat einen Eintrag, auch ohne Auswahlfelder
+    return json(res, NODES[cls] || KNOWN.has(cls) ? { [cls]: { input: { required: NODES[cls] ?? {} } } } : {});
   }
   if (p === "/prompt" && req.method === "POST") {
     const { prompt, client_id } = JSON.parse((await body(req)).toString());

@@ -163,6 +163,13 @@ export interface H3Settings {
   stillHeight?: number;
   /** Video-Batch: Prompts getrennt durch „---“ oder „Clip N“-Zeilen */
   batchText?: string;
+  /**
+   * Sigma-Shift vor dem Guider (Node MiniMaxH3SigmaShift), z. B. für 10Eros-Max-Turbo.
+   * Fehlt = die Node kommt nicht in den Workflow (bisheriges Verhalten).
+   */
+  sigmaShift?: { video: number; audio: number };
+  /** „Bild animieren“ mit MiniMax H3 (I2VA): Formularstand für „Einstellungen übernehmen“ */
+  animate?: import("./animateH3").H3AnimateSettings;
 }
 
 export interface JobRecord {

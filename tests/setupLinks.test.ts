@@ -24,7 +24,8 @@ function setupLoras(): { filename: string; url: string }[] {
 
 describe("LoRA-Links aus dem Pod-Setup", () => {
   it("findet die LoRAs in setup.sh", () => {
-    expect(setupLoras().length).toBeGreaterThanOrEqual(15);
+    // 4 Bild-LoRAs, Mystic XXX V4 + 6 Motion-LoRAs (H3), 3 Turbo-LoRAs
+    expect(setupLoras().length).toBeGreaterThanOrEqual(14);
   });
 
   it("jede Setup-LoRA steht mit Link in der Liste", () => {
