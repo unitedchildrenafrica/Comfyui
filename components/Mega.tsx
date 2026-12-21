@@ -122,8 +122,16 @@ export function MegaDialog({ set, customer, count, bytes, wm, onClose, onStarted
       setBusy(false);
       await openLast();
     } catch (err) {
-      setError((err as Error).message);
+      // Bei einem sehr vollen Konto kann die Anmeldung länger dauern, als die Verbindung wartet –
+      // dann ist sie auf dem Server vielleicht trotzdem durchgegangen
+      const a = await api<{ connected: boolean; email: string | null }>("/api/mega").catch(() => null);
       setBusy(false);
+      if (a?.connected) {
+        setPassword("");
+        setCode("");
+        setAccount(a);
+        await openLast();
+      } else setError((err as Error).message);
     }
   };
 
@@ -192,7 +200,9 @@ export function MegaDialog({ set, customer, count, bytes, wm, onClose, onStarted
               login();
             }}
           >
-            <p className="text-sm text-soft">Einmal mit deinem Mega-Konto anmelden. Gespeichert wird nur die Sitzung auf deinem Server, nicht das Passwort.</p>
+            <p className="text-sm text-soft">
+              Einmal mit deinem Mega-Konto anmelden. Die Anmeldung läuft über MEGAcmd, das offizielle Programm von Mega. Gespeichert wird nur die Sitzung auf deinem Server, nicht das Passwort.
+            </p>
             <label className="block text-sm">
               <span className="mb-1 block text-muted">E-Mail bei Mega</span>
               <input className="input" type="email" autoComplete="username" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -202,7 +212,7 @@ export function MegaDialog({ set, customer, count, bytes, wm, onClose, onStarted
               <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
             </label>
             <label className="block text-sm">
-              <span className="mb-1 block text-muted">Zwei-Faktor-Code (nur falls bei Mega eingeschaltet)</span>
+              <span className="mb-1 block text-muted">Zwei-Faktor-Code (falls bei Mega eingeschaltet – empfohlen)</span>
               <input className="input" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder="6 Ziffern" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
             </label>
             <button type="submit" className="btn btn-primary w-full" disabled={busy || !email.trim() || !password}>

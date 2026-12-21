@@ -149,7 +149,7 @@ describe("Upload-Läufer", () => {
       async put(name, data, onBytes) {
         active++;
         most = Math.max(most, active);
-        // erst ein Teil, dann ein Fehlversuch (wird wieder abgezogen), dann alles – wie ein Wiederholen in megajs
+        // erst ein Teil, dann ein Fehlversuch (wird wieder abgezogen), dann alles – wie ein abgebrochener Versuch
         const size = Buffer.isBuffer(data) ? data.length : data.size;
         onBytes?.(1);
         await new Promise((r) => setTimeout(r, 20));

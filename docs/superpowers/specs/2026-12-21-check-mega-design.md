@@ -1,5 +1,7 @@
 # Check: Sets bleiben in der Galerie + Upload zu Mega – Kurz-Design
 
+> Nachtrag: Die Anbindung über `megajs` wurde durch MEGAcmd (offizielles Programm von Mega) ersetzt – siehe `lib/server/megaCmd.ts` und README. Mega hatte das Konto wegen des Fremdprogramms gesperrt.
+
 ## Warum
 Custom-Sets gehen so zum Kunden: Galerie → Check (aussortieren) → ZIP laden → am Rechner entpacken →
 von Hand bei Mega hochladen → Ordner teilen → Link schicken. Die letzten vier Schritte sollen ein

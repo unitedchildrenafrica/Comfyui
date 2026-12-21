@@ -151,6 +151,24 @@ if ! command -v cloudflared >/dev/null; then
   chmod +x /usr/local/bin/cloudflared
 fi
 
+# MEGAcmd: Megas eigenes Kommandozeilen-Programm – damit lädt der Check-Tab Sets zu Mega hoch.
+# Fehlt es (oder klappt die Installation nicht), läuft alles andere trotzdem.
+if ! command -v mega-exec >/dev/null; then
+  log "Installiere MEGAcmd (offizielles Programm von Mega) …"
+  MEGA_DIST=$( . /etc/os-release 2>/dev/null; case "${ID:-}" in ubuntu) echo "xUbuntu_${VERSION_ID}" ;; debian) echo "Debian_${VERSION_ID}" ;; esac )
+  MEGA_ARCH=$(dpkg --print-architecture 2>/dev/null || echo amd64)
+  MEGA_DEB=$(mktemp --suffix=.deb)
+  chmod 644 "$MEGA_DEB"
+  if [ -n "$MEGA_DIST" ] &&
+    curl -fsSL "${CURL_NET[@]}" -o "$MEGA_DEB" "https://mega.nz/linux/repo/${MEGA_DIST}/${MEGA_ARCH}/megacmd-${MEGA_DIST}_${MEGA_ARCH}.deb" &&
+    apt-get update -qq && apt-get install -y -qq "$MEGA_DEB" >/dev/null && command -v mega-exec >/dev/null; then
+    log "MEGAcmd installiert."
+  else
+    log "WARNUNG: MEGAcmd ließ sich nicht installieren – der Mega-Upload im Check-Tab geht dann nicht."
+  fi
+  rm -f "$MEGA_DEB"
+fi
+
 # --- Neueste App-Version --------------------------------------------------------
 log "Lade App-Release von ${GH_REPO} …"
 TMP=$(mktemp -d)
