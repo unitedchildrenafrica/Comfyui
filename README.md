@@ -167,13 +167,13 @@ Tab **📷 Fotos** (ganz rechts): eigene Ordner anlegen, umbenennen, löschen; B
 
 ### Check ✅: Sets aussortieren und herunterladen
 
-Tab **✅ Check** (ganz rechts, neben Fotos). Fertige Sets wandern aus der Galerie dorthin: **Galerie → Verwalten** →
+Tab **✅ Check** (ganz rechts, neben Fotos). Fertige Sets werden aus der Galerie dorthin kopiert: **Galerie → Verwalten** →
 
-- Ordner im Filter gewählt → **„✅ Ordner … nach Check verschieben“**,
-- oder **„📁 Ganze Ordner auswählen“** → Ordner anhaken → **„✅ N Ordner nach Check verschieben“** (jeder Ordner wird ein eigenes Set, `wai/2026-12-09` → `wai_2026-12-09`),
+- Ordner im Filter gewählt → **„✅ Ordner … nach Check kopieren“**,
+- oder **„📁 Ganze Ordner auswählen“** → Ordner anhaken → **„✅ N Ordner nach Check kopieren“** (jeder Ordner wird ein eigenes Set, `wai/2026-12-09` → `wai_2026-12-09`),
 - oder einzelne Bilder antippen → **✅** unten in der Leiste (fragt nach dem Set-Namen; ein vorhandenes Set wird ergänzt).
 
-Die Dateien verschwinden aus der Galerie (Favoriten bleiben unter ⭐) und liegen dann in `DATA_DIR/check/<Set>/` – im Server-Modus auf dem Server, unabhängig vom Pod.
+Die Dateien **bleiben in der Galerie** und liegen zusätzlich als Kopie in `DATA_DIR/check/<Set>/` – im Server-Modus auf dem Server, unabhängig vom Pod. Dasselbe nochmal schicken verdoppelt nichts: Was schon im Set liegt oder dort aussortiert wurde, wird übersprungen.
 
 Im Check-Tab steht jedes Set als Karte mit Fortschritt, **▶ Prüfen**, **⬇ ZIP** und 🗑. „Prüfen“ zeigt ein Bild (oder Video) nach dem anderen: **✗ rot = aussortieren**, **✓ grün = behalten**. Am Handy liegen die Knöpfe unten am Daumen, am iPad/quer rechts neben dem Bild. Wischen geht auch (links = ✗, rechts = ✓), ebenso Tastatur (← / → , Z = zurück). **↩ Zurück** nimmt die letzte Entscheidung zurück, **Später ›** überspringt. Die Prüfung lässt sich jederzeit schließen und später fortsetzen. **⬇ ZIP** gibt es in der Karte, während der Prüfung oben rechts und am Ende – enthalten ist immer alles, was nicht aussortiert wurde (auf Wunsch mit 💧 Wasserzeichen).
 
