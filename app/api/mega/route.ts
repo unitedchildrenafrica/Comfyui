@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { CheckError, setFiles } from "@/lib/server/check";
+import { CheckError, customerOf, setFiles } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { MegaError, megaBackend } from "@/lib/server/megaBackend";
 import { getMegaMessages, saveMegaMessages } from "@/lib/server/megaMessages";
@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
         const wm = b.wm === true;
         if (wm && !(await watermarkReady())) return badRequest("Kein Wasserzeichen eingerichtet (Einstellungen → Wasserzeichen)");
         const upload = await startUpload(
-          { name: str(b.name) || set, targetId: str(b.targetId) || null, targetPath: str(b.targetPath), files, wm },
+          { name: str(b.name) || set, targetId: str(b.targetId) || null, targetPath: str(b.targetPath), files, wm, customer: await customerOf(set) },
           { open: (parentId, name) => mega.open(parentId, name), apply: applyWatermark },
         ).catch((err) => {
           throw new MegaError((err as Error).message);

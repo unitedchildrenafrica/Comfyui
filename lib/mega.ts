@@ -30,6 +30,8 @@ export interface MegaUpload {
   link?: string;
   /** Bilder mit Wasserzeichen */
   wm: boolean;
+  /** Für wen das Set ist (aus dem Check-Tab) – damit beim Link klar ist, an wen er geht */
+  customer?: string;
   createdAt: number;
   finishedAt?: number;
 }

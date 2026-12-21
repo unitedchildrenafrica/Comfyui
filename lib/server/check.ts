@@ -1,6 +1,6 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
-import { type CheckItem, type CheckSet, checkKind, cleanSetName, freeName } from "../check";
+import { type CheckItem, type CheckSet, checkKind, cleanCustomer, cleanSetName, freeName } from "../check";
 import { config } from "./config";
 import type { FileRef } from "./outputs";
 import { listMedia, resolveOutputFile, resolveOutputFolder } from "./zip";
@@ -44,20 +44,26 @@ function serial<T>(set: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-async function readKept(dir: string): Promise<Set<string>> {
+/** Stand eines Sets: was schon ✓ hat und für wen es ist */
+async function readState(dir: string): Promise<{ kept: Set<string>; customer: string }> {
   try {
-    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown };
-    return new Set(Array.isArray(s.kept) ? s.kept.map(String) : []);
+    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown; customer?: unknown };
+    return { kept: new Set(Array.isArray(s.kept) ? s.kept.map(String) : []), customer: cleanCustomer(s.customer) };
   } catch {
-    return new Set();
+    return { kept: new Set(), customer: "" };
   }
 }
 
-async function writeKept(dir: string, kept: Set<string>) {
+/** Nur das Genannte ändern – der Rest des Stands bleibt */
+async function writeState(dir: string, patch: { kept?: Set<string>; customer?: string }) {
+  const s = { ...(await readState(dir)), ...patch };
   const tmp = path.join(dir, `${STATE}.${process.pid}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify({ kept: [...kept] }));
+  await fs.writeFile(tmp, JSON.stringify({ kept: [...s.kept], ...(s.customer ? { customer: s.customer } : {}) }));
   await fs.rename(tmp, path.join(dir, STATE));
 }
+
+const readKept = async (dir: string) => (await readState(dir)).kept;
+const writeKept = (dir: string, kept: Set<string>) => writeState(dir, { kept });
 
 async function mediaIn(dir: string): Promise<{ name: string; kind: "image" | "video"; size: number; mtime: number }[]> {
   let names: string[];
@@ -95,9 +101,10 @@ export async function listSets(): Promise<CheckSet[]> {
     const dir = path.join(checkRoot(), e.name);
     await purgeOldTrash(dir);
     const files = await mediaIn(dir);
-    const kept = await readKept(dir);
+    const { kept, customer } = await readState(dir);
     const st = await fs.stat(dir);
     out.push({
+      customer,
       name: e.name,
       count: files.length,
       bytes: files.reduce((s, f) => s + f.size, 0),
@@ -149,8 +156,20 @@ function nameVariants(name: string): RegExp {
  * Papierkorb liegt (gleicher Name, gleicher Inhalt), wird übersprungen – nochmal schicken verdoppelt
  * nichts und holt Aussortiertes nicht zurück.
  */
-export async function copyToCheck(input: { folders?: string[]; files?: FileRef[]; name?: string }): Promise<{ sets: string[]; copied: number; skipped: number; failed: string[] }> {
+export async function copyToCheck(input: {
+  folders?: string[];
+  files?: FileRef[];
+  name?: string;
+  /** Kundenname je Galerie-Ordner (Schlüssel wie in `folders`) */
+  customers?: Record<string, unknown>;
+  /** Kundenname für das Set aus `files` */
+  customer?: unknown;
+}): Promise<{ sets: string[]; copied: number; skipped: number; failed: string[] }> {
   const root = path.resolve(config.outputDir);
+  const trimSlash = (f: unknown) => String(f ?? "").trim().replace(/^\/+|\/+$/g, "");
+  const byFolder = new Map(Object.entries(input.customers ?? {}).map(([f, c]) => [trimSlash(f), cleanCustomer(c)]));
+  // Set → Kundenname; leer = nichts angegeben, ein schon eingetragener Name bleibt dann stehen
+  const customers = new Map<string, string>();
   const plan: { set: string; ref: FileRef; abs: string; size: number }[] = [];
 
   const folders = [...new Set((input.folders ?? []).map((f) => String(f ?? "").trim().replace(/^\/+|\/+$/g, "")))];
@@ -160,6 +179,7 @@ export async function copyToCheck(input: { folders?: string[]; files?: FileRef[]
     const dir = folder ? resolveOutputFolder(folder) : null;
     const set = cleanSetName(folder);
     if (!dir || !set) throw new CheckError(`Ungültiger Ordner „${folder}“`);
+    if (byFolder.get(folder)) customers.set(set, byFolder.get(folder) as string);
     for (const m of await listMedia(dir)) {
       if (!checkKind(m.abs)) continue;
       plan.push({ set, abs: m.abs, size: m.size, ref: { filename: path.basename(m.abs), subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/") } });
@@ -169,6 +189,7 @@ export async function copyToCheck(input: { folders?: string[]; files?: FileRef[]
   if (input.files?.length) {
     const set = cleanSetName(input.name ?? "");
     if (!set) throw new CheckError("Name für das Set fehlt");
+    if (cleanCustomer(input.customer)) customers.set(set, cleanCustomer(input.customer));
     for (const f of input.files) {
       const abs = resolveOutputFile(f.subfolder ?? "", f.filename ?? "");
       if (!abs || !checkKind(abs)) continue;
@@ -186,6 +207,7 @@ export async function copyToCheck(input: { folders?: string[]; files?: FileRef[]
     await serial(set, async () => {
       const dir = setDir(set);
       await fs.mkdir(dir, { recursive: true });
+      if (customers.get(set)) await writeState(dir, { customer: customers.get(set) });
       const trash = path.join(dir, TRASH);
       // Stand vor diesem Aufruf: nur damit wird verglichen (zwei verschiedene Quellen mit gleichem Namen kommen beide mit)
       const before = [...(await mediaIn(dir)).map((f) => ({ ...f, abs: path.join(dir, f.name) })), ...(await mediaIn(trash)).map((f) => ({ ...f, abs: path.join(trash, f.name) }))];
@@ -265,6 +287,26 @@ export function undoItem(set: string, file: string) {
     const kept = await readKept(dir);
     if (kept.delete(file)) await writeKept(dir, kept);
   });
+}
+
+/** Kundenname eines Sets eintragen, ändern oder (leer) entfernen */
+export function setCustomer(set: string, raw: unknown): Promise<string> {
+  return serial(set, async () => {
+    const dir = setDir(set);
+    if (!(await fs.stat(dir).then((s) => s.isDirectory(), () => false))) throw new CheckError("Set gibt es nicht mehr");
+    const customer = cleanCustomer(raw);
+    await writeState(dir, { customer });
+    return customer;
+  });
+}
+
+/** Für wen das Set ist („“ = nicht eingetragen oder Set unbekannt) */
+export async function customerOf(set: string): Promise<string> {
+  try {
+    return (await readState(setDir(set))).customer;
+  } catch {
+    return "";
+  }
 }
 
 /** Nochmal prüfen: alle ✓ aufheben (Papierkorb bleibt) */

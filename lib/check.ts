@@ -11,6 +11,8 @@ export interface CheckSet {
   trash: number;
   cover: string | null;
   updatedAt: number;
+  /** Für wen das Set ist („“ = nicht eingetragen) */
+  customer: string;
 }
 
 export interface CheckItem {
@@ -40,6 +42,17 @@ export function cleanSetName(raw: string): string | null {
     .replace(/^\.+/, "")
     .slice(0, 80);
   return name || null;
+}
+
+/** Kundenname am Set: wie eingegeben, nur aufgeräumt (eine Zeile, höchstens 80 Zeichen) */
+export function cleanCustomer(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
 }
 
 /** Freier Dateiname im Set: „a.png“ → „a_2.png“, wenn „a.png“ schon vergeben ist */

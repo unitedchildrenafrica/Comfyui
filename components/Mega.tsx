@@ -22,7 +22,7 @@ const fetchListing = (id: string, fresh = false) => api<Listing>(`/api/mega?${ne
  * Ein Set aus dem Check-Tab zu Mega hochladen: beim ersten Mal anmelden, dann den Zielordner
  * durchklicken und „Hier hochladen“. Der Upload selbst läuft auf dem Server weiter.
  */
-export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set: string; count: number; bytes: number; wm: boolean; onClose: () => void; onStarted: (u: MegaUpload) => void }) {
+export function MegaDialog({ set, customer, count, bytes, wm, onClose, onStarted }: { set: string; customer?: string; count: number; bytes: number; wm: boolean; onClose: () => void; onStarted: (u: MegaUpload) => void }) {
   const [account, setAccount] = useState<{ connected: boolean; email: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -176,7 +176,7 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
         <div>
           <h2 className="font-semibold">☁ Zu Mega hochladen</h2>
           <p className="truncate text-xs text-muted">
-            Set „{set}“ · {files(count)}
+            Set „{set}“{customer ? ` · 👤 ${customer}` : ""} · {files(count)}
             {bytes ? ` · ${mb(bytes)}` : ""}
             {wm ? " · 💧 mit Wasserzeichen" : ""}
           </p>
@@ -439,6 +439,7 @@ export function MegaUploads({ uploads, onChange }: { uploads: MegaUpload[]; onCh
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
                   <p className="truncate font-medium">{u.name}</p>
+                  {u.customer && <p className="truncate text-sm font-medium text-accent">👤 {u.customer}</p>}
                   <p className="truncate text-xs text-muted">
                     {u.targetPath || "Cloud"}
                     {u.wm ? " · 💧" : ""} · {new Date(u.createdAt).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}

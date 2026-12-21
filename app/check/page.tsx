@@ -72,6 +72,13 @@ export default function CheckPage() {
     }
   };
 
+  /** Für wen ein Set ist – wer prüft und verschickt, sieht so, an wen es geht */
+  const customerOf = (set: string | null) => sets?.find((s) => s.name === set)?.customer ?? "";
+  const editCustomer = (s: CheckSet) => {
+    const v = window.prompt(`Wie heißt der Kunde für „${s.name}“?\n\n(leer lassen = kein Kunde eingetragen)`, s.customer);
+    if (v !== null) act({ action: "customer", set: s.name, customer: v });
+  };
+
   // ---------- Prüfen ----------
   const [review, setReview] = useState<string | null>(null);
   const [items, setItems] = useState<CheckItem[]>([]);
@@ -199,6 +206,7 @@ export default function CheckPage() {
   const megaDialog = mega && (
     <MegaDialog
       set={mega.set}
+      customer={customerOf(mega.set)}
       count={mega.count}
       bytes={mega.bytes}
       wm={wm}
@@ -228,6 +236,7 @@ export default function CheckPage() {
             </button>
             <span className="min-w-0 flex-1 truncate text-center">
               <span className="font-medium">{review}</span>
+              {customerOf(review) && <span className="text-accent"> · 👤 {customerOf(review)}</span>}
               <span className="text-muted">
                 {" "}
                 · {open} offen · {kept} ✓{dropped ? ` · ${dropped} ✗` : ""}
@@ -417,6 +426,7 @@ export default function CheckPage() {
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col justify-center gap-1">
                   <span className="truncate font-medium">{s.name}</span>
+                  {s.customer && <span className="truncate text-sm font-medium text-accent">👤 {s.customer}</span>}
                   <span className="text-xs text-muted">
                     {files(s.count)}
                     {s.bytes ? ` · ${size(s.bytes)}` : ""}
@@ -429,6 +439,9 @@ export default function CheckPage() {
                     {s.trash ? ` · ${s.trash} ✗` : ""}
                   </span>
                 </span>
+              </button>
+              <button type="button" className="min-h-9 px-3 pb-1 text-left text-xs text-muted underline" disabled={busy} onClick={() => editCustomer(s)}>
+                {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
               </button>
               <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3 pb-3">
                 <button type="button" className="btn btn-primary px-2" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
