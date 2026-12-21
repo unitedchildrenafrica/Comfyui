@@ -16,7 +16,7 @@ export interface MegaBackend {
   status(): Promise<{ connected: boolean; email: string | null }>;
   login(email: string, password: string, code?: string): Promise<void>;
   logout(): Promise<void>;
-  /** Unterordner von `id` und der Pfad dorthin (erster Eintrag = Cloud, id ""). fresh = Stand neu von Mega holen */
+  /** Unterordner von `id` und der Pfad dorthin (erster Eintrag = Cloud, id ""). fresh = mit Mega abgleichen, falls der Stand nicht ohnehin gerade erst geholt wurde */
   folders(id: string | null, fresh?: boolean): Promise<{ path: MegaFolder[]; folders: MegaFolder[] }>;
   mkdir(parentId: string | null, name: string): Promise<MegaFolder>;
   /** Ordner `name` in `parentId` öffnen bzw. anlegen */

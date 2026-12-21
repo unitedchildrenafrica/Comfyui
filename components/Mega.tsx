@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyButton } from "@/components/notes/bits";
 import { ErrorBox, ProgressBar } from "@/components/ui";
 import { api, loadLocal, saveLocal } from "@/lib/client";
@@ -14,6 +14,8 @@ interface Listing {
   path: MegaFolder[];
   folders: MegaFolder[];
 }
+
+const fetchListing = (id: string, fresh = false) => api<Listing>(`/api/mega?${new URLSearchParams({ folders: "1", id, ...(fresh ? { fresh: "1" } : {}) })}`);
 
 /**
  * Ein Set aus dem Check-Tab zu Mega hochladen: beim ersten Mal anmelden, dann den Zielordner
@@ -33,11 +35,17 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
   const [adding, setAdding] = useState(false);
   const [newName, setNewName] = useState("");
 
-  const open = useCallback(async (id: string, fresh = false) => {
+  const [syncing, setSyncing] = useState(false);
+  /** Ordner, der gerade angezeigt wird */
+  const hereId = useRef("");
+
+  /** Ordner anzeigen – kommt aus dem Stand, den der Server schon im Speicher hat, und ist deshalb sofort da */
+  const open = useCallback(async (id: string) => {
     setError(null);
     setBusy(true);
     try {
-      setListing(await api<Listing>(`/api/mega?${new URLSearchParams({ folders: "1", id, ...(fresh ? { fresh: "1" } : {}) })}`));
+      setListing(await fetchListing(id));
+      hereId.current = id;
       saveLocal(TARGET_KEY, { id });
       return true;
     } catch (err) {
@@ -48,16 +56,50 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
     }
   }, []);
 
+  /**
+   * Im Hintergrund mit Mega abgleichen (dort inzwischen angelegte Ordner). Das dauert bei einem vollen
+   * Konto, deshalb bleibt die Liste dabei bedienbar und wird erst danach aufgefrischt.
+   */
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const id = hereId.current;
+      const fresh = await fetchListing(id, true);
+      if (hereId.current === id) setListing(fresh);
+      else {
+        // inzwischen weitergeklickt: diesen Ordner aus dem frischen Stand zeigen
+        const now = hereId.current;
+        const l = await fetchListing(now);
+        if (hereId.current === now) setListing(l);
+      }
+    } catch {
+      const a = await api<{ connected: boolean; email: string | null }>("/api/mega").catch(() => null);
+      if (a && !a.connected) {
+        // Sitzung abgelaufen → zurück zur Anmeldung
+        setListing(null);
+        setAccount(a);
+      } else if (a) {
+        // den angezeigten Ordner gibt es bei Mega nicht mehr → zurück nach oben
+        const still = await fetchListing(hereId.current).catch(() => null);
+        if (still) setListing(still);
+        else await open("");
+      }
+    } finally {
+      setSyncing(false);
+    }
+  }, [open]);
+
   /** Zuletzt benutzter Zielordner – gibt es ihn nicht mehr, die oberste Ebene */
   const openLast = useCallback(async () => {
     const last = loadLocal<{ id: string }>(TARGET_KEY, { id: "" }).id;
-    if (last && (await open(last, true))) return;
-    if (!(await open("", !last))) {
+    if (!(last && (await open(last))) && !(await open(""))) {
       // Sitzung abgelaufen → zurück zur Anmeldung
       const a = await api<{ connected: boolean; email: string | null }>("/api/mega").catch(() => null);
       if (a) setAccount(a);
+      return;
     }
-  }, [open]);
+    void sync();
+  }, [open, sync]);
 
   useEffect(() => {
     api<{ connected: boolean; email: string | null }>("/api/mega")
@@ -176,7 +218,14 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
             </label>
 
             <div className="flex min-h-0 flex-1 flex-col gap-2">
-              <p className="text-sm text-muted">Wohin?</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm text-muted">Wohin?</p>
+                {listing && (
+                  <button type="button" className="min-h-9 px-1 text-xs text-muted underline disabled:no-underline" disabled={syncing} onClick={sync}>
+                    {syncing ? "gleiche mit Mega ab …" : "↻ Aktualisieren"}
+                  </button>
+                )}
+              </div>
               {listing && (
                 <nav className="flex flex-wrap items-center gap-1 text-sm" aria-label="Pfad bei Mega">
                   {listing.path.map((p, i) => (
@@ -199,7 +248,7 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
                 </nav>
               )}
               <ul className="min-h-24 flex-1 space-y-1 overflow-y-auto rounded-xl border border-line bg-bg p-1">
-                {!listing && !error && <li className="p-3 text-sm text-muted">Lade Ordner …</li>}
+                {!listing && !error && <li className="p-3 text-sm text-muted">Lade Ordner … (nur beim ersten Mal nach einem Server-Neustart dauert das etwas)</li>}
                 {listing && !listing.folders.length && <li className="p-3 text-sm text-muted">Keine Unterordner hier.</li>}
                 {listing?.folders.map((f) => (
                   <li key={f.id}>

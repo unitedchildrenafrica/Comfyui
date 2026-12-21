@@ -185,6 +185,8 @@ Im Check-Tab steht jedes Set als Karte mit Fortschritt, **▶ Prüfen**, **⬇ Z
 
 Hochgeladen wird, was noch im Set liegt (Aussortiertes nicht), als einzelne Dateien – nichts muss entpackt werden. Ist 💧 Wasserzeichen an, bekommen die Bilder es auch hier. Bilder gehen mit Vorschaubild hoch, damit der Kunde im Ordner Bilder statt grauer Symbole sieht. Liegt eine Datei mit gleichem Namen schon im Mega-Ordner, wird sie übersprungen: **nochmal auf ☁ Mega mit gleichem Namen und Ziel setzt einen abgebrochenen Upload fort.** Immer nur ein Upload zur Zeit, weitere warten. Bei Mega wird nie etwas gelöscht oder überschrieben – Aufräumen passiert in Mega selbst. Ein Neustart der App bricht einen laufenden Upload ab (steht dann als „abgebrochen“ in der Liste).
 
+Die Ordnerliste im Fenster kommt aus dem Stand, den der Server im Speicher hält, und ist deshalb sofort da; im Hintergrund wird mit Mega abgeglichen (**↻ Aktualisieren** stößt das von Hand an). Hintergrund: Mega liefert immer den Dateibaum des ganzen Kontos, das dauert bei vielen Dateien. Nach einem Neustart der App lädt der Server ihn vor, sobald der Check-Tab offen ist. Ein Upload holt den Stand immer frisch.
+
 Technik: Bibliothek `megajs` (inoffiziell – Mega bietet dafür keine offizielle Schnittstelle). **Lokal testen ohne Mega:** `MEGA_FAKE_DIR=/tmp/mega` setzen, dann landen die „Uploads“ in diesem Ordner (Anmeldung: beliebige E-Mail, Passwort `test`; Passwort `2fa` verlangt den Code `123456`).
 
 Aussortierte Dateien liegen noch 7 Tage im Papierkorb des Sets (`.trash`), danach löscht die App sie; „tippen zum endgültigen Löschen“ leert ihn sofort. 🗑 an der Karte löscht das ganze Set.

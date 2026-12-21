@@ -16,16 +16,26 @@ interface Saved {
 interface State {
   storage: Storage | null;
   connecting: Promise<Storage> | null;
+  /** Wann der Dateibaum in `storage` zuletzt von Mega geholt wurde */
+  loadedAt: number;
+  warmFailedAt: number;
 }
 
 const g = globalThis as unknown as { __megaJs?: State };
-const st = (g.__megaJs ??= { storage: null, connecting: null });
+const st = (g.__megaJs ??= { storage: null, connecting: null, loadedAt: 0, warmFailedAt: 0 });
 
 const sessionFile = () => config.dataPath("mega-session.json");
 const IMAGE = /\.(png|jpe?g|webp)$/i;
 /** So lange darf ein Upload ohne jeden Fortschritt hängen, bevor er als fehlgeschlagen gilt */
 const STALL_MS = 5 * 60_000;
 const LOGIN_TIMEOUT_MS = 90_000;
+/**
+ * Mega liefert immer den Dateibaum des ganzen Kontos (alle Dateien, nicht nur Ordner) – bei einem
+ * vollen Konto dauert das. Das Ordner-Fenster arbeitet deshalb mit dem Stand im Speicher und gleicht
+ * nur im Hintergrund ab; ist der Stand jünger als das hier, wird gar nicht neu geholt.
+ */
+const FRESH_ENOUGH_MS = 20_000;
+const WARM_RETRY_MS = 60_000;
 /** Nur für Tests: anderer Mega-Server (mega-mock) statt g.api.mega.co.nz */
 const gateway = () => (process.env.MEGA_GATEWAY ? { gateway: process.env.MEGA_GATEWAY } : {});
 
@@ -40,6 +50,7 @@ async function readSaved(): Promise<Saved | null> {
 
 async function dropSession() {
   st.storage = null;
+  st.loadedAt = 0;
   await fs.rm(sessionFile(), { force: true });
 }
 
@@ -68,9 +79,12 @@ function withTimeout<T>(p: Promise<T>, ms: number, message: string): Promise<T> 
   return Promise.race([p, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new MegaError(message)), ms)))]).finally(() => clearTimeout(timer));
 }
 
-/** Angemeldete Verbindung mit geladenem Ordnerbaum. fresh = Baum neu von Mega holen. */
-async function connect(fresh = false): Promise<Storage> {
-  if (st.storage && !fresh) return st.storage;
+/**
+ * Angemeldete Verbindung mit geladenem Dateibaum. maxAgeMs = wie alt der Stand im Speicher höchstens
+ * sein darf (0 = auf jeden Fall neu von Mega holen). Während neu geholt wird, bleibt der alte Stand benutzbar.
+ */
+async function connect(maxAgeMs = Infinity): Promise<Storage> {
+  if (st.storage && Date.now() - st.loadedAt <= maxAgeMs) return st.storage;
   if (st.connecting) return st.connecting;
   st.connecting = (async () => {
     const saved = await readSaved();
@@ -84,6 +98,7 @@ async function connect(fresh = false): Promise<Storage> {
     }
     if (!storage.root) throw new MegaError("Mega: Cloud-Laufwerk nicht gefunden");
     st.storage = storage;
+    st.loadedAt = Date.now();
     return storage;
   })();
   try {
@@ -103,6 +118,19 @@ function folderOf(storage: Storage, id: string | null): MutableFile {
 }
 
 const subfolder = (parent: MutableFile, name: string) => parent.children?.find((c) => c.directory && c.name === name);
+
+/** Ordner `raw` in `parentId` – gibt es ihn schon, wird der genommen */
+async function mkdirIn(storage: Storage, parentId: string | null, raw: string): Promise<{ id: string; name: string }> {
+  const name = cleanMegaName(raw);
+  if (!name) throw new MegaError("Name für den Ordner fehlt");
+  const parent = folderOf(storage, parentId);
+  try {
+    const folder = subfolder(parent, name) ?? (await parent.mkdir(name));
+    return { id: folder.nodeId as string, name };
+  } catch (err) {
+    throw await translate(err);
+  }
+}
 
 /** Vorschaubilder, damit der Kunde im geteilten Ordner Bilder statt grauer Symbole sieht */
 async function previews(source: Buffer | string): Promise<{ thumbnailImage: Buffer; previewImage: Buffer } | null> {
@@ -189,6 +217,13 @@ function target(folder: MutableFile): MegaTarget {
 export const megaJs: MegaBackend = {
   async status() {
     const saved = await readSaved();
+    // Nach einem Neustart den Dateibaum schon vorladen, sobald der Check-Tab offen ist –
+    // dann sind die Ordner da, wenn das Mega-Fenster aufgeht
+    if (saved && !st.storage && !st.connecting && Date.now() - st.warmFailedAt > WARM_RETRY_MS) {
+      connect().catch(() => {
+        st.warmFailedAt = Date.now();
+      });
+    }
     return { connected: !!saved, email: saved?.email ?? null };
   },
 
@@ -209,6 +244,7 @@ export const megaJs: MegaBackend = {
     await fs.writeFile(file, JSON.stringify(saved), { mode: 0o600 });
     await fs.chmod(file, 0o600);
     st.storage = storage;
+    st.loadedAt = Date.now();
   },
 
   async logout() {
@@ -219,7 +255,7 @@ export const megaJs: MegaBackend = {
   },
 
   async folders(id, fresh) {
-    const storage = await connect(fresh);
+    const storage = await connect(fresh ? FRESH_ENOUGH_MS : Infinity);
     const node = folderOf(storage, id);
     const path = [];
     for (let p: MutableFile | undefined = node; p && p !== storage.root; p = p.parent) path.unshift({ id: p.nodeId ?? "", name: p.name ?? "?" });
@@ -233,21 +269,14 @@ export const megaJs: MegaBackend = {
   },
 
   async mkdir(parentId, raw) {
-    const name = cleanMegaName(raw);
-    if (!name) throw new MegaError("Name für den Ordner fehlt");
-    const parent = folderOf(await connect(), parentId);
-    try {
-      const folder = subfolder(parent, name) ?? (await parent.mkdir(name));
-      return { id: folder.nodeId as string, name };
-    } catch (err) {
-      throw await translate(err);
-    }
+    return mkdirIn(await connect(), parentId, raw);
   },
 
   async open(parentId, name) {
     // Stand frisch holen: Was im Zielordner schon liegt, entscheidet, was übersprungen wird
-    const storage = await connect(true);
-    const { id } = await this.mkdir(parentId, name);
+    // Anlegen und Hochladen auf demselben Stand, auch wenn das Fenster währenddessen im Hintergrund abgleicht
+    const storage = await connect(0);
+    const { id } = await mkdirIn(storage, parentId, name);
     return target(folderOf(storage, id));
   },
 };

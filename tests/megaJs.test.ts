@@ -11,6 +11,12 @@ const require = createRequire(import.meta.url);
 const root = mkdtempSync(path.join(tmpdir(), "megajs-"));
 let server: Server;
 let mega: typeof import("@/lib/server/megaJs").megaJs;
+/** Wie oft der komplette Dateibaum des Kontos von Mega geholt wurde (Befehl „f“) – das ist der teure Teil */
+let treeLoads = 0;
+const realFetch = globalThis.fetch;
+const until = async (ok: () => boolean) => {
+  for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
+};
 
 beforeAll(async () => {
   mkdirSync(path.join(root, "mock"), { recursive: true });
@@ -20,9 +26,14 @@ beforeAll(async () => {
   const { port } = server.address() as { port: number };
   process.env.MEGA_GATEWAY = `http://127.0.0.1:${port}/`;
   process.env.DATA_DIR = path.join(root, "data");
+  globalThis.fetch = ((url: never, opts?: RequestInit) => {
+    if (typeof opts?.body === "string" && opts.body.includes('"a":"f"')) treeLoads++;
+    return realFetch(url, opts);
+  }) as typeof fetch;
   mega = (await import("@/lib/server/megaJs")).megaJs;
 });
 afterAll(async () => {
+  globalThis.fetch = realFetch;
   delete process.env.MEGA_GATEWAY;
   await new Promise((r) => server.close(r));
   rmSync(root, { recursive: true, force: true });
@@ -87,6 +98,35 @@ describe("megajs-Anbindung (gegen mega-mock)", () => {
     expect(again.has("clip.mp4")).toBe(true);
     expect(again.has("fehlt.png")).toBe(false);
     expect(await again.link()).toBe(link);
+  });
+
+  it("Ordner durchklicken holt den Dateibaum nicht jedes Mal neu von Mega", async () => {
+    const customs = (await mega.folders(null)).folders[0];
+    const before = treeLoads;
+    // Fenster öffnen (gleicht im Hintergrund ab), nochmal öffnen, durchklicken: alles aus dem Zwischenspeicher
+    await mega.folders(customs.id, true);
+    await mega.folders(null, true);
+    await mega.folders(customs.id);
+    await mega.folders(null);
+    expect(treeLoads - before).toBe(0);
+    // ein Upload dagegen holt den Stand immer frisch – er entscheidet danach, was schon oben liegt
+    await mega.open(customs.id, "Ahri – Halloween");
+    expect(treeLoads - before).toBe(1);
+  });
+
+  it("nach einem Neustart wird der Dateibaum schon beim Öffnen des Check-Tabs vorgeladen", async () => {
+    const state = (globalThis as unknown as { __megaJs: { storage: unknown; loadedAt: number } }).__megaJs;
+    state.storage = null;
+    state.loadedAt = 0;
+    const before = treeLoads;
+    expect((await mega.status()).connected).toBe(true);
+    await mega.status();
+    await until(() => !!state.storage);
+    expect(state.storage).toBeTruthy();
+    expect(treeLoads - before).toBe(1);
+    // danach sind die Ordner sofort da
+    expect((await mega.folders(null)).folders.map((f) => f.name)).toEqual(["Customs"]);
+    expect(treeLoads - before).toBe(1);
   });
 
   it("fehlende Datei → Fehler statt Hängen", async () => {
