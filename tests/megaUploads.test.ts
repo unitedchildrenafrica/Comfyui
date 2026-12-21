@@ -115,12 +115,12 @@ describe("Upload-Läufer", () => {
     await expect(up.startUpload(input([]), { open: async () => t.target })).rejects.toThrow(/leer/);
   });
 
-  it("ein Upload zur Zeit; Abbrechen: wartender sofort, laufender nach der aktuellen Datei", async () => {
+  it("ein Upload zur Zeit; Abbrechen: wartender sofort, laufender nach den Dateien, die schon unterwegs sind", async () => {
     let release = () => {};
     const gate = new Promise<void>((r) => (release = r));
     const t1 = fakeTarget([], { gate });
     const t2 = fakeTarget();
-    const a = await up.startUpload(input([file("a1.png"), file("a2.png")], { name: "A" }), { open: async () => t1.target });
+    const a = await up.startUpload(input(Array.from({ length: 9 }, (_, i) => file(`a${i + 1}.png`)), { name: "A" }), { open: async () => t1.target });
     const b = await up.startUpload(input([file("b1.png")], { name: "B" }), { open: async () => t2.target });
     await new Promise((r) => setTimeout(r, 20));
     let list = await up.listUploads();
@@ -132,11 +132,72 @@ describe("Upload-Läufer", () => {
     release();
     await up.idle();
     list = await up.listUploads();
-    expect(list.find((x) => x.id === a.id)).toMatchObject({ status: "cancelled", done: 1 });
+    // was schon unterwegs war, wird noch fertig – der Rest startet nicht mehr
+    expect(list.find((x) => x.id === a.id)).toMatchObject({ status: "cancelled", done: 4 });
     expect(list.find((x) => x.id === a.id)?.link).toBeUndefined();
     expect(list.find((x) => x.id === b.id)).toMatchObject({ status: "cancelled", done: 0 });
-    expect([...t1.files.keys()]).toEqual(["a1.png"]);
+    expect([...t1.files.keys()].sort()).toEqual(["a1.png", "a2.png", "a3.png", "a4.png"]);
     expect(t2.files.size).toBe(0);
+  });
+
+  it("mehrere Dateien gleichzeitig (höchstens vier), Fortschritt und Zählung stimmen am Ende", async () => {
+    let active = 0;
+    let most = 0;
+    const done: string[] = [];
+    const target: MegaTarget = {
+      has: () => false,
+      async put(name, data, onBytes) {
+        active++;
+        most = Math.max(most, active);
+        // erst ein Teil, dann ein Fehlversuch (wird wieder abgezogen), dann alles – wie ein Wiederholen in megajs
+        const size = Buffer.isBuffer(data) ? data.length : data.size;
+        onBytes?.(1);
+        await new Promise((r) => setTimeout(r, 20));
+        onBytes?.(-1);
+        onBytes?.(size);
+        if (name === "kaputt.png") {
+          active--;
+          throw new Error("Mega sagt nein");
+        }
+        done.push(name);
+        active--;
+      },
+      link: async () => "https://mega.nz/folder/abc#key",
+    };
+    const files = [...Array.from({ length: 10 }, (_, i) => file(`bild_${i}.png`, "x".repeat(10 + i))), file("kaputt.png", "kaputt")];
+    await up.startUpload(input(files), { open: async () => target });
+    await up.idle();
+    const [r] = await up.listUploads();
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(4);
+    expect(r).toMatchObject({ status: "done", done: 10, skipped: 0, failed: ["kaputt.png: Mega sagt nein"] });
+    expect(r.bytesDone).toBe(r.bytes);
+    expect(done.sort()).toEqual(files.slice(0, 10).map((f) => f.name).sort());
+  });
+
+  it("derselbe Dateiname zweimal im Set geht nur einmal hoch; ein fataler Fehler stoppt alles Weitere", async () => {
+    const t = fakeTarget();
+    const a = file("a.png");
+    await up.startUpload(input([a, a, file("b.png")]), { open: async () => t.target });
+    await up.idle();
+    expect((await up.listUploads())[0]).toMatchObject({ status: "done", done: 2, skipped: 1 });
+
+    up.resetMegaUploads();
+    let started = 0;
+    const full: MegaTarget = {
+      has: () => false,
+      async put() {
+        started++;
+        await new Promise((r) => setTimeout(r, 10));
+        throw Object.assign(new Error("Mega-Speicher ist voll"), { fatal: true });
+      },
+      link: async () => "x",
+    };
+    await up.startUpload(input(Array.from({ length: 20 }, (_, i) => file(`voll_${i}.png`))), { open: async () => full });
+    await up.idle();
+    expect((await up.listUploads())[0]).toMatchObject({ status: "error", error: "Mega-Speicher ist voll", done: 0 });
+    // nur was schon unterwegs war, nicht alle 20
+    expect(started).toBeLessThanOrEqual(4);
   });
 
   it("Wasserzeichen: Bilder gehen durch apply, Videos unverändert; Fehler beim Wasserzeichen lädt das Bild nicht ohne hoch", async () => {

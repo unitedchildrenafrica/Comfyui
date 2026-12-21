@@ -189,19 +189,27 @@ async function work() {
   }
 }
 
+/**
+ * So viele Dateien eines Sets gehen gleichzeitig hoch. Jede Datei kostet bei Mega mehrere Anfragen
+ * (Adresse holen, Teile senden, Vorschaubilder, eintragen) – nacheinander wartet der Server dabei fast
+ * nur auf Antworten. MEGA_PARALLEL=1 stellt auf „eine nach der anderen“ zurück.
+ */
+function parallel(): number {
+  const n = Number(process.env.MEGA_PARALLEL);
+  return Number.isInteger(n) && n >= 1 && n <= 8 ? n : 4;
+}
+
 async function run({ upload: u, files, deps }: Job) {
   u.status = "running";
   saveSoon();
   const target = await deps.open(u.targetId, u.name);
-  const sent = new Set<string>();
-  for (const f of files) {
-    if (st.cancel.has(u.id)) return finish(u, "cancelled");
-    if (sent.has(f.name) || target.has(f.name)) {
-      u.skipped++;
-      u.bytesDone += f.size;
-      continue;
-    }
-    const before = u.bytesDone;
+  const claimed = new Set<string>();
+  let next = 0;
+  let fatal: unknown = null;
+
+  const send = async (f: UploadFile) => {
+    // was diese Datei schon zum Fortschritt beigetragen hat
+    let counted = 0;
     try {
       let data: Buffer | { path: string; size: number };
       if (u.wm && IMAGE.test(f.name)) {
@@ -213,21 +221,37 @@ async function run({ upload: u, files, deps }: Job) {
         data = { path: f.abs, size: stat.size };
       }
       await target.put(f.name, data, (n) => {
+        counted += n;
         u.bytesDone += n;
       });
-      sent.add(f.name);
       u.done++;
-      // unabhängig von der tatsächlich gesendeten Größe (Wasserzeichen) zählt die Datei als ganz erledigt
-      u.bytesDone = before + f.size;
     } catch (err) {
-      u.bytesDone = before + f.size;
       const e = err as NodeJS.ErrnoException;
       u.failed.push(`${f.name}: ${e.code === "ENOENT" ? "Datei gibt es nicht mehr" : e.message || String(err)}`);
       // Sitzung weg / Speicher voll: Weitermachen bringt nichts
-      if ((err as { fatal?: boolean }).fatal) throw err;
+      if ((err as { fatal?: boolean }).fatal) fatal ??= err;
     }
+    // unabhängig von der tatsächlich gesendeten Größe (Wasserzeichen) zählt die Datei als ganz erledigt
+    u.bytesDone += f.size - counted;
     saveSoon();
-  }
+  };
+
+  /** Eine Spur: nimmt sich die nächste Datei, bis keine mehr da ist, abgebrochen wurde oder nichts mehr geht */
+  const lane = async () => {
+    while (!fatal && !st.cancel.has(u.id)) {
+      const f = files[next++];
+      if (!f) return;
+      if (claimed.has(f.name) || target.has(f.name)) {
+        u.skipped++;
+        u.bytesDone += f.size;
+        continue;
+      }
+      claimed.add(f.name);
+      await send(f);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel(), files.length) }, lane));
+  if (fatal) throw fatal;
   if (st.cancel.has(u.id)) return finish(u, "cancelled");
   if (u.done + u.skipped === 0) return finish(u, "error", `Keine Datei hochgeladen: ${u.failed[0] ?? "unbekannter Fehler"}`);
   // Link erst jetzt – der Kunde soll kein halbes Set sehen

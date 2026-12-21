@@ -129,6 +129,23 @@ describe("megajs-Anbindung (gegen mega-mock)", () => {
     expect(treeLoads - before).toBe(1);
   });
 
+  it("mehrere Dateien gleichzeitig in denselben Ordner – alle kommen an, keine doppelt", async () => {
+    const sharp = (await import("sharp")).default;
+    const png = await sharp({ create: { width: 80, height: 80, channels: 3, background: "#22aa66" } }).png().toBuffer();
+    const big = path.join(root, "gross.mp4");
+    writeFileSync(big, Buffer.alloc(900_000, 3));
+    const t = await mega.open(null, "Parallel");
+    const names = Array.from({ length: 8 }, (_, i) => (i % 2 ? `bild_${i}.png` : `clip_${i}.mp4`));
+    let bytes = 0;
+    await Promise.all(names.map((n) => t.put(n, n.endsWith(".png") ? png : { path: big, size: 900_000 }, (b) => (bytes += b))));
+    expect(bytes).toBe(4 * png.length + 4 * 900_000);
+    // frisch von Mega geholt: genau diese acht Dateien
+    const again = await mega.open(null, "Parallel");
+    expect(names.every((n) => again.has(n))).toBe(true);
+    const state = (globalThis as unknown as { __megaJs: { storage: { files: Record<string, { name?: string; parent?: { name?: string } }> } } }).__megaJs;
+    expect(Object.values(state.storage.files).filter((f) => f.parent?.name === "Parallel")).toHaveLength(8);
+  });
+
   it("fehlende Datei → Fehler statt Hängen", async () => {
     const t = await mega.open(null, "Kaputt");
     await expect(t.put("weg.mp4", { path: path.join(root, "gibtsnicht.mp4"), size: 10 })).rejects.toThrow();
