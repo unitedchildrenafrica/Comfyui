@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { CheckError, setFiles } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { MegaError, megaBackend } from "@/lib/server/megaBackend";
+import { getMegaMessages, saveMegaMessages } from "@/lib/server/megaMessages";
 import { cancelUpload, forgetUpload, listUploads, startUpload } from "@/lib/server/megaUploads";
 import { applyWatermark, watermarkReady } from "@/lib/server/watermark";
 
@@ -13,11 +14,13 @@ const fail = (err: unknown) => (err instanceof MegaError || err instanceof Check
 /**
  * GET /api/mega                          → { connected, email, uploads }
  * GET /api/mega?folders=1[&id=…][&fresh=1] → { path, folders }   (id leer = oberste Ebene)
+ * GET /api/mega?messages=1                → { messages }        (Texte für die Nachricht an den Kunden)
  */
 export async function GET(req: NextRequest) {
   try {
-    const mega = await megaBackend();
     const q = req.nextUrl.searchParams;
+    if (q.get("messages")) return Response.json({ messages: await getMegaMessages() });
+    const mega = await megaBackend();
     if (q.get("folders")) return Response.json(await mega.folders(q.get("id") || null, q.get("fresh") === "1"));
     return Response.json({ ...(await mega.status()), uploads: await listUploads() });
   } catch (err) {
@@ -30,6 +33,7 @@ export async function GET(req: NextRequest) {
  * POST { action: "mkdir", parentId, name }                              → { folder }
  * POST { action: "upload", set, name, targetId, targetPath, wm? }       → { upload }   (Set aus dem Check-Tab)
  * POST { action: "cancel" | "forget", id }
+ * POST { action: "messages", messages: string[] }                       → { messages }
  */
 export async function POST(req: NextRequest) {
   try {
@@ -64,6 +68,9 @@ export async function POST(req: NextRequest) {
         return Response.json({ ok: await cancelUpload(str(b.id)) });
       case "forget":
         return Response.json({ ok: await forgetUpload(str(b.id)) });
+      case "messages":
+        if (!Array.isArray(b.messages)) return badRequest("Texte fehlen");
+        return Response.json({ messages: await saveMegaMessages(b.messages) });
       default:
         return badRequest("Unbekannte Aktion");
     }

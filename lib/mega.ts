@@ -48,3 +48,26 @@ export function cleanMegaName(raw: unknown): string | null {
 }
 
 export const megaActive = (u: { status: MegaUploadStatus }) => u.status === "queued" || u.status === "running";
+
+/** Vorschläge für die Nachricht an den Kunden – im Check-Tab änderbar (DATA_DIR/mega-messages.json) */
+export const MEGA_MESSAGES_DEFAULT: readonly string[] = [
+  "Hiii, your set is ready :)\nEnjoy!\nAs always: if anything's missing or something's not right, just message me 🫶",
+  "Hey hey, your custom set is finished ✨\nHope you love it!\nIf anything's missing or you'd like something changed, just let me know 🫶",
+  "Hiii, here's your set – all done :)\nHave fun with it!\nAnd as always: if something's off or missing, just send me a message 💜",
+];
+export const MEGA_MESSAGE_MAX = 1000;
+
+/** Immer genau so viele Texte wie Vorschläge; Leeres oder Ungültiges wird wieder zum Vorschlag */
+export function normalizeMegaMessages(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return MEGA_MESSAGES_DEFAULT.map((fallback, i) => {
+    const text = typeof list[i] === "string" ? (list[i] as string).replace(/\r\n?/g, "\n").trim().slice(0, MEGA_MESSAGE_MAX).trim() : "";
+    return text || fallback;
+  });
+}
+
+/** Was kopiert wird: der Text, eine Leerzeile, der Link */
+export function megaMessage(text: string, link: string): string {
+  const t = text.trim();
+  return t ? `${t}\n\n${link}` : link;
+}

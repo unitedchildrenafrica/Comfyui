@@ -4,9 +4,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyButton } from "@/components/notes/bits";
 import { ErrorBox, ProgressBar } from "@/components/ui";
 import { api, loadLocal, saveLocal } from "@/lib/client";
-import { type MegaFolder, type MegaUpload, cleanMegaName, megaActive } from "@/lib/mega";
+import { MEGA_MESSAGES_DEFAULT, MEGA_MESSAGE_MAX, type MegaFolder, type MegaUpload, cleanMegaName, megaActive, megaMessage } from "@/lib/mega";
 
 const TARGET_KEY = "pf.mega.target";
+const MESSAGE_KEY = "pf.mega.message";
 const mb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
 const files = (n: number) => `${n} ${n === 1 ? "Datei" : "Dateien"}`;
 
@@ -307,9 +308,119 @@ export function MegaDialog({ set, count, bytes, wm, onClose, onStarted }: { set:
 
 const STATUS: Record<MegaUpload["status"], string> = { queued: "wartet", running: "lädt hoch", done: "fertig", error: "Fehler", cancelled: "abgebrochen" };
 
+/**
+ * Link zusammen mit einer Nachricht für den Kunden kopieren: einen der drei Texte wählen, dann kopieren –
+ * in der Zwischenablage landet „Text, Leerzeile, Link“. Die Texte lassen sich ändern (gelten für alle Geräte).
+ */
+function MegaShare({ link, messages, choice, onChoice, onSave }: { link: string; messages: string[]; choice: number; onChoice: (i: number) => void; onSave: (i: number, text: string) => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (draft === null) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(choice, draft);
+      setDraft(null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!open) {
+    return (
+      <button type="button" className="btn btn-ghost min-h-11 w-full text-sm" aria-expanded={false} onClick={() => setOpen(true)}>
+        💬 Mit Nachricht kopieren
+      </button>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-line p-2">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted">Nachricht wählen</p>
+        <button type="button" className="min-h-9 px-1 text-xs text-muted underline" aria-expanded onClick={() => setOpen(false)}>
+          einklappen
+        </button>
+      </div>
+      {draft === null ? (
+        <>
+          <div className="space-y-1.5" role="radiogroup" aria-label="Nachricht wählen">
+            {messages.map((text, i) => (
+              <button
+                key={i}
+                type="button"
+                role="radio"
+                aria-checked={i === choice}
+                className={`flex min-h-11 w-full items-start gap-2 rounded-lg border p-2 text-left text-sm ${i === choice ? "border-accent bg-accent/15 text-text" : "border-line text-soft"}`}
+                onClick={() => onChoice(i)}
+              >
+                <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-xs ${i === choice ? "border-accent bg-accent text-white" : "border-line text-muted"}`} aria-hidden>
+                  {i === choice ? "✓" : i + 1}
+                </span>
+                <span className="min-w-0 flex-1 whitespace-pre-line break-words">{text}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-xs text-muted">Kopiert wird: der Text, eine Leerzeile, dann der Link.</p>
+          <div className="flex gap-2">
+            <CopyButton text={megaMessage(messages[choice] ?? "", link)} label="📋 Nachricht + Link kopieren" className="min-h-11 flex-1 !bg-accent !text-white" />
+            <button type="button" className="btn btn-ghost px-3 text-sm" onClick={() => setDraft(messages[choice] ?? "")}>
+              ✎ Text ändern
+            </button>
+          </div>
+        </>
+      ) : (
+        <form
+          className="space-y-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save();
+          }}
+        >
+          <textarea className="input min-h-32 text-sm" value={draft} maxLength={MEGA_MESSAGE_MAX} onChange={(e) => setDraft(e.target.value)} aria-label={`Text ${choice + 1}`} autoFocus />
+          <p className="text-xs text-muted">Der Link kommt automatisch mit einer Leerzeile darunter. Leer speichern holt den Vorschlag zurück.</p>
+          {error && <p className="text-xs text-red-300">{error}</p>}
+          <div className="flex gap-2">
+            <button type="submit" className="btn btn-primary min-h-11 flex-1" disabled={saving}>
+              {saving ? "Speichere …" : "Speichern"}
+            </button>
+            <button type="button" className="btn btn-ghost min-h-11 px-3" disabled={saving} onClick={() => setDraft(null)}>
+              Abbrechen
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 /** Laufende und letzte Mega-Uploads mit Fortschritt und Freigabe-Link */
 export function MegaUploads({ uploads, onChange }: { uploads: MegaUpload[]; onChange: () => void }) {
   const [showAll, setShowAll] = useState(false);
+  const [messages, setMessages] = useState<string[]>([...MEGA_MESSAGES_DEFAULT]);
+  const [choice, setChoice] = useState(0);
+  const hasLink = uploads.some((u) => u.link);
+  useEffect(() => {
+    if (!hasLink) return;
+    const saved = loadLocal<{ i: number }>(MESSAGE_KEY, { i: 0 }).i;
+    setChoice(Number.isInteger(saved) && saved >= 0 && saved < MEGA_MESSAGES_DEFAULT.length ? saved : 0);
+    api<{ messages: string[] }>("/api/mega?messages=1")
+      .then((r) => setMessages(r.messages))
+      .catch(() => {});
+  }, [hasLink]);
+  const choose = (i: number) => {
+    setChoice(i);
+    saveLocal(MESSAGE_KEY, { i });
+  };
+  const saveMessage = async (i: number, text: string) => {
+    const r = await api<{ messages: string[] }>("/api/mega", { method: "POST", json: { action: "messages", messages: messages.map((m, j) => (j === i ? text : m)) } });
+    setMessages(r.messages);
+  };
   if (!uploads.length) return null;
   const act = async (action: "cancel" | "forget", id: string) => {
     await api("/api/mega", { method: "POST", json: { action, id } }).catch(() => {});
@@ -376,6 +487,7 @@ export function MegaUploads({ uploads, onChange }: { uploads: MegaUpload[]; onCh
                       Öffnen
                     </a>
                   </div>
+                  <MegaShare link={u.link} messages={messages} choice={choice} onChoice={choose} onSave={saveMessage} />
                 </div>
               )}
               <div className="flex justify-end">
