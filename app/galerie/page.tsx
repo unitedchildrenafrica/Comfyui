@@ -371,15 +371,15 @@ export default function GalleryPage() {
       setBusy(false);
     }
   };
-  // ---------- nach Check ✅ verschieben (aussortieren + herunterladen dort) ----------
+  // ---------- nach Check ✅ kopieren (aussortieren + herunterladen dort) – die Galerie bleibt, wie sie ist ----------
   const toCheck = async (json: { folders?: string[]; files?: { filename: string; subfolder: string }[]; name?: string }) => {
     setBusy(true);
     setManageMsg(null);
     try {
-      const r = await api<{ sets: string[]; moved: number; failed: string[] }>("/api/check", { method: "POST", json: { action: "move", ...json } });
+      const r = await api<{ sets: string[]; copied: number; skipped: number; failed: string[] }>("/api/check", { method: "POST", json: { action: "copy", ...json } });
       setCheckMoved(r.sets);
       setManageMsg(
-        `✅ ${r.moved} ${r.moved === 1 ? "Datei" : "Dateien"} nach Check verschoben (${r.sets.join(", ")})${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}`,
+        `✅ ${r.copied} ${r.copied === 1 ? "Datei" : "Dateien"} nach Check kopiert (${r.sets.join(", ")})${r.skipped ? ` · ${r.skipped} waren schon dort` : ""} – bleibt in der Galerie${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}`,
       );
       return true;
     } catch (err) {
@@ -389,26 +389,15 @@ export default function GalleryPage() {
       setBusy(false);
     }
   };
-  const afterFolderMove = async (gone: string[]) => {
-    if (folder && gone.some((f) => folder === f || folder.startsWith(f + "/"))) setFolder("");
-    setPickedFolders(new Set());
-    setSelected(new Set());
-    await load();
-    loadDiskFolders(folderPick);
-    loadZipInfo();
-    loadFavs();
-  };
   const checkFolder = async () => {
-    if (!folder || !window.confirm(`Ordner „${folder}“ (${zipInfo?.files ?? 0} Dateien) nach Check ✅ verschieben?\n\nEr verschwindet aus der Galerie und wartet dann unter Check aufs Aussortieren.`)) return;
-    const f = folder;
-    if (await toCheck({ folders: [f] })) await afterFolderMove([f]);
+    if (!folder || !window.confirm(`Ordner „${folder}“ (${zipInfo?.files ?? 0} Dateien) nach Check ✅ kopieren?\n\nEr bleibt in der Galerie und wartet zusätzlich unter Check aufs Aussortieren.`)) return;
+    await toCheck({ folders: [folder] });
   };
   const checkPickedFolders = async () => {
     if (!pickedTop.length) return;
     const names = pickedTop.map((f) => `• ${f} (${folderStats[f]?.files ?? 0})`).join("\n");
-    if (!window.confirm(`${pickedTop.length} Ordner mit zusammen ${pickedFiles} Dateien nach Check ✅ verschieben?\n${names}\n\nJeder Ordner wird dort ein eigenes Set.`)) return;
-    const list = pickedTop;
-    if (await toCheck({ folders: list })) await afterFolderMove(list);
+    if (!window.confirm(`${pickedTop.length} Ordner mit zusammen ${pickedFiles} Dateien nach Check ✅ kopieren?\n${names}\n\nJeder Ordner wird dort ein eigenes Set. In der Galerie bleibt alles.`)) return;
+    if (await toCheck({ folders: pickedTop })) setPickedFolders(new Set());
   };
   const checkSelected = async () => {
     const list = selectedItems.map((i) => ({ filename: i.filename, subfolder: i.subfolder }));
@@ -416,17 +405,13 @@ export default function GalleryPage() {
     // Vorschlag: gemeinsamer Ordner der Auswahl (+ Tag, wenn nach Tag gefiltert)
     const subs = [...new Set(list.map((i) => i.subfolder))];
     const base = folder || (subs.length === 1 ? subs[0] : "") || "auswahl";
-    const name = window.prompt(`${list.length} ${list.length === 1 ? "Datei" : "Dateien"} nach Check ✅ verschieben.\n\nName für das Set:`, cleanSetName(day ? `${base}_${day}` : base) ?? "auswahl");
+    const name = window.prompt(`${list.length} ${list.length === 1 ? "Datei" : "Dateien"} nach Check ✅ kopieren (bleiben in der Galerie).\n\nName für das Set:`, cleanSetName(day ? `${base}_${day}` : base) ?? "auswahl");
     if (name === null) return;
     if (!cleanSetName(name)) {
       setManageMsg("Bitte einen Namen für das Set eingeben.");
       return;
     }
-    if (await toCheck({ files: list, name })) {
-      forget(list);
-      loadZipInfo();
-      loadDiskFolders(folderPick);
-    }
+    if (await toCheck({ files: list, name })) setSelected(new Set());
   };
   const fmtBytes = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
   const step = (d: number) => setOpen((o) => (o === null ? o : Math.min(shown.length - 1, Math.max(0, o + d))));
@@ -528,10 +513,10 @@ export default function GalleryPage() {
       )}
       {manage && (
         <section className="card space-y-2 p-3">
-          <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen, löschen oder mit ✅ nach Check verschieben.</p>
+          <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen, löschen oder mit ✅ nach Check kopieren.</p>
           {!day && canDelete && folder && zipInfo && zipInfo.files > 0 && (
             <button type="button" className="btn btn-primary w-full" disabled={busy} onClick={checkFolder}>
-              ✅ Ordner „{folder}“ nach Check verschieben ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
+              ✅ Ordner „{folder}“ nach Check kopieren ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
             </button>
           )}
           {!day && canDelete && zipInfo && zipInfo.files > 0 && (
@@ -565,7 +550,7 @@ export default function GalleryPage() {
               </ul>
               {pickedTop.length > 0 && (
                 <button type="button" className="btn btn-primary min-h-11 w-full" disabled={busy} onClick={checkPickedFolders}>
-                  ✅ {pickedTop.length} Ordner nach Check verschieben ({pickedFiles} {pickedFiles === 1 ? "Datei" : "Dateien"})
+                  ✅ {pickedTop.length} Ordner nach Check kopieren ({pickedFiles} {pickedFiles === 1 ? "Datei" : "Dateien"})
                 </button>
               )}
               <div className="flex gap-2">
@@ -693,7 +678,7 @@ export default function GalleryPage() {
               ✂️
             </button>
             {canDelete && (
-              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check verschieben">
+              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check kopieren">
                 ✅
               </button>
             )}

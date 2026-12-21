@@ -1,12 +1,11 @@
-import { promises as fs } from "node:fs";
+import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
 import { type CheckItem, type CheckSet, checkKind, cleanSetName, freeName } from "../check";
 import { config } from "./config";
-import { type FileRef, deleteFiles, pruneEmpty } from "./outputs";
-import { favKey, getFavorites } from "./store";
+import type { FileRef } from "./outputs";
 import { listMedia, resolveOutputFile, resolveOutputFolder } from "./zip";
 
-// Tab „Check“: DATA_DIR/check/<Set>/<Datei>. Fertige Sets werden aus der Galerie hierher verschoben
+// Tab „Check“: DATA_DIR/check/<Set>/<Datei>. Fertige Sets werden aus der Galerie hierher kopiert
 // und Bild für Bild aussortiert. ✗ legt die Datei in <Set>/.trash (Rückgängig möglich, nach 7 Tagen
 // endgültig weg), ✓ merkt sie in <Set>/.state.json als behalten.
 
@@ -121,25 +120,38 @@ export async function listItems(set: string): Promise<{ items: CheckItem[]; tras
   return { items, trash: (await mediaIn(path.join(dir, TRASH))).length };
 }
 
-async function moveFile(src: string, dest: string, copy: boolean) {
-  if (copy) return fs.copyFile(src, dest);
+/** Gleicher Inhalt? (nur bei gleicher Größe aufgerufen) – stückweise, damit auch große Videos gehen */
+async function sameContent(a: string, b: string): Promise<boolean> {
+  const [fa, fb] = await Promise.all([fs.open(a, "r"), fs.open(b, "r")]);
   try {
-    await fs.rename(src, dest);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "EXDEV") throw err;
-    // anderes Dateisystem → kopieren, das Original löscht deleteFiles gleich danach
-    await fs.copyFile(src, dest);
+    const ba = Buffer.alloc(1 << 20);
+    const bb = Buffer.alloc(1 << 20);
+    for (;;) {
+      const [ra, rb] = await Promise.all([fa.read(ba, 0, ba.length, null), fb.read(bb, 0, bb.length, null)]);
+      if (ra.bytesRead !== rb.bytesRead || !ba.subarray(0, ra.bytesRead).equals(bb.subarray(0, rb.bytesRead))) return false;
+      if (!ra.bytesRead) return true;
+    }
+  } finally {
+    await Promise.all([fa.close(), fb.close()]);
   }
 }
 
+/** „a.png“ und die Ausweichnamen „a_2.png“, „a_3.png“ … */
+function nameVariants(name: string): RegExp {
+  const dot = name.lastIndexOf(".");
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${esc(dot > 0 ? name.slice(0, dot) : name)}(_\\d+)?${esc(dot > 0 ? name.slice(dot) : "")}$`);
+}
+
 /**
- * Aus der Galerie nach Check verschieben: ganze Ordner (jeder wird ein Set, „wai/x“ → „wai_x“) und/oder
- * einzelne Dateien in das Set `name`. Favoriten bleiben zusätzlich unter ⭐ erhalten (wie beim Löschen).
+ * Aus der Galerie nach Check kopieren: ganze Ordner (jeder wird ein Set, „wai/x“ → „wai_x“) und/oder
+ * einzelne Dateien in das Set `name`. Die Galerie bleibt, wie sie ist. Was schon im Set oder in dessen
+ * Papierkorb liegt (gleicher Name, gleicher Inhalt), wird übersprungen – nochmal schicken verdoppelt
+ * nichts und holt Aussortiertes nicht zurück.
  */
-export async function moveToCheck(input: { folders?: string[]; files?: FileRef[]; name?: string }): Promise<{ sets: string[]; moved: number; failed: string[] }> {
+export async function copyToCheck(input: { folders?: string[]; files?: FileRef[]; name?: string }): Promise<{ sets: string[]; copied: number; skipped: number; failed: string[] }> {
   const root = path.resolve(config.outputDir);
-  const plan: { set: string; ref: FileRef; abs: string }[] = [];
-  const folderDirs: string[] = [];
+  const plan: { set: string; ref: FileRef; abs: string; size: number }[] = [];
 
   const folders = [...new Set((input.folders ?? []).map((f) => String(f ?? "").trim().replace(/^\/+|\/+$/g, "")))];
   // Unterordner eines ebenfalls gewählten Ordners gehören zu dessen Set
@@ -148,10 +160,9 @@ export async function moveToCheck(input: { folders?: string[]; files?: FileRef[]
     const dir = folder ? resolveOutputFolder(folder) : null;
     const set = cleanSetName(folder);
     if (!dir || !set) throw new CheckError(`Ungültiger Ordner „${folder}“`);
-    folderDirs.push(dir);
     for (const m of await listMedia(dir)) {
       if (!checkKind(m.abs)) continue;
-      plan.push({ set, abs: m.abs, ref: { filename: path.basename(m.abs), subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/") } });
+      plan.push({ set, abs: m.abs, size: m.size, ref: { filename: path.basename(m.abs), subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/") } });
     }
   }
 
@@ -160,40 +171,51 @@ export async function moveToCheck(input: { folders?: string[]; files?: FileRef[]
     if (!set) throw new CheckError("Name für das Set fehlt");
     for (const f of input.files) {
       const abs = resolveOutputFile(f.subfolder ?? "", f.filename ?? "");
-      if (abs && checkKind(abs)) plan.push({ set, abs, ref: { filename: f.filename, subfolder: f.subfolder ?? "" } });
+      if (!abs || !checkKind(abs)) continue;
+      const st = await fs.stat(abs).catch(() => null);
+      if (st?.isFile()) plan.push({ set, abs, size: st.size, ref: { filename: f.filename, subfolder: f.subfolder ?? "" } });
     }
   }
-  if (!plan.length) throw new CheckError("Keine Bilder oder Videos zum Verschieben gefunden");
+  if (!plan.length) throw new CheckError("Keine Bilder oder Videos zum Kopieren gefunden");
 
-  const favs = new Map((await getFavorites()).map((x) => [favKey(x), x]));
   const failed: string[] = [];
-  const done: FileRef[] = [];
+  let copied = 0;
+  let skipped = 0;
   const sets = [...new Set(plan.map((p) => p.set))];
   for (const set of sets) {
     await serial(set, async () => {
       const dir = setDir(set);
       await fs.mkdir(dir, { recursive: true });
-      const taken = new Set([...(await mediaIn(dir)), ...(await mediaIn(path.join(dir, TRASH)))].map((f) => f.name));
+      const trash = path.join(dir, TRASH);
+      // Stand vor diesem Aufruf: nur damit wird verglichen (zwei verschiedene Quellen mit gleichem Namen kommen beide mit)
+      const before = [...(await mediaIn(dir)).map((f) => ({ ...f, abs: path.join(dir, f.name) })), ...(await mediaIn(trash)).map((f) => ({ ...f, abs: path.join(trash, f.name) }))];
+      const taken = new Set(before.map((f) => f.name));
       for (const p of plan.filter((x) => x.set === set)) {
-        const name = freeName(p.ref.filename, taken);
-        const fav = favs.get(favKey(p.ref));
         try {
-          // Favorit: kopieren – das Original wandert gleich in den Favoriten-Speicher
-          await moveFile(p.abs, path.join(dir, name), !!fav && fav.type !== "favorite");
+          const variants = nameVariants(p.ref.filename);
+          let known = false;
+          for (const f of before) {
+            if (f.size === p.size && variants.test(f.name) && (await sameContent(p.abs, f.abs))) {
+              known = true;
+              break;
+            }
+          }
+          if (known) {
+            skipped++;
+            continue;
+          }
+          const name = freeName(p.ref.filename, taken);
+          // FICLONE: auf Dateisystemen, die es können, kostet die Kopie keinen Platz
+          await fs.copyFile(p.abs, path.join(dir, name), fsConstants.COPYFILE_FICLONE);
           taken.add(name);
-          done.push(p.ref);
+          copied++;
         } catch (err) {
           if ((err as NodeJS.ErrnoException).code !== "ENOENT") failed.push(`${p.ref.subfolder}/${p.ref.filename}: ${(err as Error).message}`);
         }
       }
     });
   }
-  // Galerie-Buchführung wie beim Löschen: Reste entfernen, Favoriten sichern, Spiegel-Vermerk
-  // (sonst holt der Server die Dateien wieder vom Pod)
-  const r = await deleteFiles(done);
-  failed.push(...r.failed);
-  for (const dir of folderDirs) await pruneEmpty(dir, root);
-  return { sets, moved: done.length, failed };
+  return { sets, copied, skipped, failed };
 }
 
 /** ✓ behalten */

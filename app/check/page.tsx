@@ -352,7 +352,7 @@ export default function CheckPage() {
             <Link href="/galerie" className="text-accent underline">
               Galerie
             </Link>{" "}
-            auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check verschieben</b>.
+            auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check kopieren</b>. In der Galerie bleibt alles.
           </p>
           <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter.</p>
         </div>

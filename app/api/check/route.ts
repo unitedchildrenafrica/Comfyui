@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { CheckError, deleteSet, dropItem, keepItem, listItems, listSets, moveToCheck, purgeTrash, resetSet, undoItem } from "@/lib/server/check";
+import { CheckError, deleteSet, dropItem, keepItem, listItems, listSets, copyToCheck, purgeTrash, resetSet, undoItem } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import type { FileRef } from "@/lib/server/outputs";
 import { outputDirAvailable } from "@/lib/server/zip";
@@ -21,7 +21,7 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * POST { action: "move", folders?: ["wai"], files?: [{ filename, subfolder }], name?: "set" }  – aus der Galerie
+ * POST { action: "copy", folders?: ["wai"], files?: [{ filename, subfolder }], name?: "set" }  – aus der Galerie
  * POST { action: "keep" | "drop" | "undo", set, file }                                          – ✓ / ✗ / Rückgängig
  * POST { action: "reset" | "purge" | "delete-set", set }
  */
@@ -31,10 +31,12 @@ export async function POST(req: NextRequest) {
     const set = String(b.set ?? "");
     const file = String(b.file ?? "");
     switch (b.action) {
+      // „move“: Name der Aktion vor dem Umstellen auf Kopieren (noch offene alte Tabs)
+      case "copy":
       case "move":
         if (!(await outputDirAvailable())) return badRequest("Ausgabeordner nicht gefunden (OUTPUT_DIR)");
         return Response.json(
-          await moveToCheck({ folders: Array.isArray(b.folders) ? b.folders.map(String) : [], files: Array.isArray(b.files) ? b.files.slice(0, 20_000) : [], name: b.name }),
+          await copyToCheck({ folders: Array.isArray(b.folders) ? b.folders.map(String) : [], files: Array.isArray(b.files) ? b.files.slice(0, 20_000) : [], name: b.name }),
         );
       case "keep":
         await keepItem(set, file);

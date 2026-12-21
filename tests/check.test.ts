@@ -25,6 +25,7 @@ beforeAll(() => {
   put("wai/andere.png");
   put("pony/x.png");
   put("pony/y.png");
+  mkdirSync(path.join(out, "neu"), { recursive: true });
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
@@ -56,14 +57,14 @@ describe("Namen und Reihenfolge", () => {
   });
 });
 
-describe("Aus der Galerie nach Check verschieben", () => {
-  it("ganzer Ordner wird ein Set, die Galerie ist danach leer", async () => {
-    const { moveToCheck, listSets, listItems } = await import("@/lib/server/check");
-    const r = await moveToCheck({ folders: ["anna"] });
-    expect(r).toMatchObject({ sets: ["anna"], moved: 4, failed: [] });
-    expect(existsSync(path.join(out, "anna/bild_1.png"))).toBe(false);
-    // Audio ist kein Bild/Video und bleibt in der Galerie
-    expect(existsSync(path.join(out, "anna/ton.wav"))).toBe(true);
+describe("Aus der Galerie nach Check kopieren", () => {
+  it("ganzer Ordner wird ein Set, die Galerie bleibt unverändert", async () => {
+    const { copyToCheck, listSets, listItems } = await import("@/lib/server/check");
+    const r = await copyToCheck({ folders: ["anna"] });
+    expect(r).toMatchObject({ sets: ["anna"], copied: 4, skipped: 0, failed: [] });
+    expect(readdirSync(path.join(out, "anna")).sort()).toEqual(["bild_1.png", "bild_10.png", "bild_2.png", "clip.mp4", "ton.wav"]);
+    // Audio ist kein Bild/Video und kommt nicht mit
+    expect(existsSync(inSet("anna", "ton.wav"))).toBe(false);
     const sets = await listSets();
     expect(sets).toHaveLength(1);
     expect(sets[0]).toMatchObject({ name: "anna", count: 4, bytes: 80, kept: 0, trash: 0, cover: "bild_1.png" });
@@ -71,45 +72,68 @@ describe("Aus der Galerie nach Check verschieben", () => {
     expect((await listItems("anna")).items.map((i) => i.name)).toEqual(["bild_1.png", "bild_2.png", "bild_10.png", "clip.mp4"]);
   });
 
-  it("Unterordner landen im selben Set, gleiche Namen werden eindeutig; leere Ordner verschwinden", async () => {
-    const { moveToCheck, listItems } = await import("@/lib/server/check");
-    const r = await moveToCheck({ folders: ["wai/2026-12-09", "wai/2026-12-09/sub"] });
-    expect(r).toMatchObject({ sets: ["wai_2026-12-09"], moved: 2 });
+  it("nochmal schicken verdoppelt nichts, Aussortiertes kommt nicht zurück", async () => {
+    const { copyToCheck, dropItem, undoItem, listItems } = await import("@/lib/server/check");
+    expect(await copyToCheck({ folders: ["anna"] })).toMatchObject({ copied: 0, skipped: 4, failed: [] });
+    await dropItem("anna", "bild_2.png");
+    expect(await copyToCheck({ folders: ["anna"] })).toMatchObject({ copied: 0, skipped: 4 });
+    expect((await listItems("anna")).items.map((i) => i.name)).toEqual(["bild_1.png", "bild_10.png", "clip.mp4"]);
+    await undoItem("anna", "bild_2.png");
+  });
+
+  it("gleicher Name mit anderem Inhalt bekommt einen freien Namen – auch das nur einmal", async () => {
+    const { copyToCheck, listItems, deleteSet } = await import("@/lib/server/check");
+    writeFileSync(path.join(out, "neu/bild_1.png"), "anderer Inhalt"); // andere Größe
+    writeFileSync(path.join(out, "neu/bild_2.png"), Buffer.alloc(10, 7)); // gleiche Größe, anderer Inhalt
+    const files = [{ filename: "bild_1.png", subfolder: "neu" }, { filename: "bild_2.png", subfolder: "neu" }];
+    expect(await copyToCheck({ files, name: "anna" })).toMatchObject({ sets: ["anna"], copied: 2, skipped: 0 });
+    expect((await listItems("anna")).items.map((i) => i.name).sort()).toEqual(["bild_1.png", "bild_10.png", "bild_1_2.png", "bild_2.png", "bild_2_2.png", "clip.mp4"]);
+    expect(await copyToCheck({ files, name: "anna" })).toMatchObject({ copied: 0, skipped: 2 });
+    // für die folgenden Tests wieder der Ausgangsstand
+    await deleteSet("anna");
+    await copyToCheck({ folders: ["anna"] });
+  });
+
+  it("Unterordner landen im selben Set, gleiche Namen werden eindeutig", async () => {
+    const { copyToCheck, listItems } = await import("@/lib/server/check");
+    writeFileSync(path.join(out, "wai/2026-12-09/sub/a.png"), Buffer.alloc(10, 1)); // gleicher Name, anderer Inhalt
+    const r = await copyToCheck({ folders: ["wai/2026-12-09", "wai/2026-12-09/sub"] });
+    expect(r).toMatchObject({ sets: ["wai_2026-12-09"], copied: 2 });
     expect((await listItems("wai_2026-12-09")).items.map((i) => i.name).sort()).toEqual(["a.png", "a_2.png"]);
-    expect(existsSync(path.join(out, "wai/2026-12-09"))).toBe(false);
-    expect(existsSync(path.join(out, "wai/andere.png"))).toBe(true);
+    expect(existsSync(path.join(out, "wai/2026-12-09/sub/a.png"))).toBe(true);
+    expect(await copyToCheck({ folders: ["wai/2026-12-09"] })).toMatchObject({ copied: 0, skipped: 2 });
   });
 
   it("einzelne Dateien in ein benanntes Set", async () => {
-    const { moveToCheck, listItems } = await import("@/lib/server/check");
-    await expect(moveToCheck({ files: [{ filename: "x.png", subfolder: "pony" }] })).rejects.toThrow(/Name/);
-    const r = await moveToCheck({ files: [{ filename: "x.png", subfolder: "pony" }, { filename: "gibtsnicht.png", subfolder: "pony" }], name: "Pony Auswahl" });
-    expect(r).toMatchObject({ sets: ["Pony_Auswahl"], moved: 1, failed: [] });
+    const { copyToCheck, listItems } = await import("@/lib/server/check");
+    await expect(copyToCheck({ files: [{ filename: "x.png", subfolder: "pony" }] })).rejects.toThrow(/Name/);
+    const r = await copyToCheck({ files: [{ filename: "x.png", subfolder: "pony" }, { filename: "gibtsnicht.png", subfolder: "pony" }], name: "Pony Auswahl" });
+    expect(r).toMatchObject({ sets: ["Pony_Auswahl"], copied: 1, failed: [] });
     expect((await listItems("Pony_Auswahl")).items.map((i) => i.name)).toEqual(["x.png"]);
-    expect(existsSync(path.join(out, "pony/y.png"))).toBe(true);
+    expect(existsSync(path.join(out, "pony/x.png"))).toBe(true);
   });
 
   it("ungültige Ordner und Ausbruchsversuche", async () => {
-    const { moveToCheck, checkFilePath } = await import("@/lib/server/check");
-    await expect(moveToCheck({ folders: ["../data"] })).rejects.toThrow();
-    await expect(moveToCheck({ folders: [""] })).rejects.toThrow();
-    await expect(moveToCheck({})).rejects.toThrow();
+    const { copyToCheck, checkFilePath } = await import("@/lib/server/check");
+    await expect(copyToCheck({ folders: ["../data"] })).rejects.toThrow();
+    await expect(copyToCheck({ folders: [""] })).rejects.toThrow();
+    await expect(copyToCheck({})).rejects.toThrow();
     expect(checkFilePath("anna", "../x.png")).toBeNull();
     expect(checkFilePath("../anna", "x.png")).toBeNull();
     expect(checkFilePath("anna", ".state.json")).toBeNull();
   });
 
-  it("Favoriten bleiben zusätzlich unter ⭐ erhalten", async () => {
+  it("Favoriten und Galerie-Vermerke bleiben unberührt", async () => {
     const { saveFavorites, getFavorites } = await import("@/lib/server/store");
-    const { moveToCheck, listItems } = await import("@/lib/server/check");
+    const { copyToCheck, listItems } = await import("@/lib/server/check");
     put("fav/stern.png");
     put("fav/normal.png");
     await saveFavorites([{ filename: "stern.png", subfolder: "fav", type: "output", kind: "image" } as never]);
-    const r = await moveToCheck({ folders: ["fav"] });
-    expect(r).toMatchObject({ moved: 2, failed: [] });
+    const r = await copyToCheck({ folders: ["fav"] });
+    expect(r).toMatchObject({ copied: 2, failed: [] });
     expect((await listItems("fav")).items.map((i) => i.name)).toEqual(["normal.png", "stern.png"]);
-    expect(existsSync(path.join(data, "favorites-files/fav/stern.png"))).toBe(true);
-    expect((await getFavorites())[0].type).toBe("favorite");
+    expect(existsSync(path.join(out, "fav/stern.png"))).toBe(true);
+    expect((await getFavorites())[0].type).toBe("output");
   });
 });
 
