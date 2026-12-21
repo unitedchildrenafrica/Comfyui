@@ -26,6 +26,8 @@ const IMAGE = /\.(png|jpe?g|webp)$/i;
 /** So lange darf ein Upload ohne jeden Fortschritt hängen, bevor er als fehlgeschlagen gilt */
 const STALL_MS = 5 * 60_000;
 const LOGIN_TIMEOUT_MS = 90_000;
+/** Nur für Tests: anderer Mega-Server (mega-mock) statt g.api.mega.co.nz */
+const gateway = () => (process.env.MEGA_GATEWAY ? { gateway: process.env.MEGA_GATEWAY } : {});
 
 async function readSaved(): Promise<Saved | null> {
   try {
@@ -74,7 +76,7 @@ async function connect(fresh = false): Promise<Storage> {
     const saved = await readSaved();
     if (!saved) throw new MegaError("Nicht bei Mega angemeldet", true);
     // jedes Mal ein frisches Objekt: megajs sammelt beim erneuten Laden sonst doppelte Einträge an
-    const storage = Storage.fromJSON({ ...saved.session, options: { email: saved.email, keepalive: false } as never });
+    const storage = Storage.fromJSON({ ...saved.session, options: { email: saved.email, keepalive: false, ...gateway() } as never });
     try {
       await withTimeout(storage.reload(true), LOGIN_TIMEOUT_MS, "Mega antwortet nicht – bitte nochmal versuchen");
     } catch (err) {
@@ -123,13 +125,14 @@ function target(folder: MutableFile): MegaTarget {
     async put(name, data, onBytes) {
       const size = Buffer.isBuffer(data) ? data.length : data.size;
       const extra = IMAGE.test(name) ? await previews(Buffer.isBuffer(data) ? data : data.path) : null;
-      try {
-        await new Promise<void>((resolve, reject) => {
+      const send = (withPreviews: boolean) =>
+        new Promise<void>((resolve, reject) => {
           let last = Date.now();
+          let counted = 0;
           const watchdog = setInterval(() => {
             if (Date.now() - last > STALL_MS) fail(new MegaError("Mega antwortet nicht (Zeitüberschreitung)"));
           }, 15_000);
-          const up = folder.upload({ name, size, ...(extra ?? {}) });
+          const up = folder.upload({ name, size, ...(withPreviews && extra ? extra : {}) });
           const source = Buffer.isBuffer(data) ? null : createReadStream(data.path);
           let settled = false;
           const fail = (err: unknown) => {
@@ -138,6 +141,8 @@ function target(folder: MutableFile): MegaTarget {
             clearInterval(watchdog);
             source?.destroy();
             up.destroy();
+            // was dieser Versuch schon als Fortschritt gemeldet hat, wieder abziehen
+            onBytes?.(-counted);
             reject(err);
           };
           up.on("error", fail);
@@ -150,14 +155,22 @@ function target(folder: MutableFile): MegaTarget {
           if (source) {
             source.on("data", (chunk) => {
               last = Date.now();
+              counted += chunk.length;
               onBytes?.(chunk.length);
             });
             source.on("error", fail);
             source.pipe(up);
           } else {
             up.end(data as Buffer);
+            counted = size;
             onBytes?.(size);
           }
+        });
+      try {
+        await send(true).catch(async (err) => {
+          // Vorschaubilder sind nur Zugabe: klappt es mit ihnen nicht, die Datei einmal ohne hochladen
+          if (!extra || (await translate(err)).fatal) throw err;
+          await send(false);
         });
       } catch (err) {
         throw await translate(err);
@@ -182,7 +195,7 @@ export const megaJs: MegaBackend = {
   async login(rawEmail, password, code) {
     const email = rawEmail.trim().toLowerCase();
     if (!email || !password) throw new MegaError("E-Mail und Passwort eingeben");
-    const storage = new Storage({ email, password, ...(code?.trim() ? { secondFactorCode: code.trim() } : {}), keepalive: false, autologin: false });
+    const storage = new Storage({ email, password, ...(code?.trim() ? { secondFactorCode: code.trim() } : {}), keepalive: false, autologin: false, ...gateway() });
     try {
       await storage.ready;
       await withTimeout(storage.login(), LOGIN_TIMEOUT_MS, "Mega antwortet nicht – bitte nochmal versuchen");
