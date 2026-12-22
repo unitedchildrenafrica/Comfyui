@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { cleanCustomer } from "@/lib/check";
+import { checkFolder, cleanCustomer } from "@/lib/check";
 
 // Kundenname am Set: Wer die Sets prüft und verschickt, muss sehen, wem ein Set gehört.
 const root = mkdtempSync(path.join(tmpdir(), "checkcust-"));
@@ -29,6 +29,14 @@ beforeAll(async () => {
 afterAll(() => {
   delete process.env.MEGA_FAKE_DIR;
   rmSync(root, { recursive: true, force: true });
+});
+
+describe("Ordner im Check", () => {
+  it("mit Kunde = Customs, ohne Kunde = General", () => {
+    expect(checkFolder({ customer: "Max Mustermann" })).toBe("customs");
+    expect(checkFolder({ customer: "" })).toBe("general");
+    expect(checkFolder({ customer: "   " })).toBe("general");
+  });
 });
 
 describe("cleanCustomer", () => {

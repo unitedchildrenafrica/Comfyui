@@ -35,6 +35,14 @@ export function checkKind(name: string): "image" | "video" | null {
   return null;
 }
 
+/** Die zwei Ordner im Check-Tab: Sets mit Kunde sind Customs, alle anderen General */
+export type CheckFolder = "customs" | "general";
+export const CHECK_FOLDERS: readonly { id: CheckFolder; label: string }[] = [
+  { id: "customs", label: "Customs" },
+  { id: "general", label: "General" },
+];
+export const checkFolder = (set: { customer: string }): CheckFolder => (set.customer.trim() ? "customs" : "general");
+
 /** Set-Name: Buchstaben, Ziffern, - _ . (wie Galerie-Ordner), nicht mit Punkt beginnend, höchstens 80 Zeichen */
 export function cleanSetName(raw: string): string | null {
   const name = String(raw ?? "")

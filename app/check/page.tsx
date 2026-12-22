@@ -5,7 +5,7 @@ import Link from "next/link";
 import { CheckMergeDialog } from "@/components/CheckMerge";
 import { MegaDialog, MegaUploads } from "@/components/Mega";
 import { ErrorBox } from "@/components/ui";
-import { type CheckItem, type CheckSet, nextOpen } from "@/lib/check";
+import { CHECK_FOLDERS, type CheckFolder, type CheckItem, type CheckSet, checkFolder, nextOpen } from "@/lib/check";
 import { api, loadLocal, saveLocal } from "@/lib/client";
 import { type MegaUpload, megaActive } from "@/lib/mega";
 
@@ -65,7 +65,7 @@ export default function CheckPage() {
     setError(null);
     try {
       const r = await api<T>("/api/check", { method: "POST", json });
-      if (done) setMsg(typeof done === "string" ? done : done(r));
+      if (done) setMsg((typeof done === "string" ? done : done(r)) || null);
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -74,11 +74,41 @@ export default function CheckPage() {
     }
   };
 
+  // ---------- Zwei Ordner: Customs (Sets mit Kunde) und General (ohne Kunde) ----------
+  const [folder, setFolder] = useState<CheckFolder>("customs");
+  const [folderChosen, setFolderChosen] = useState(false);
+  const openFolder = (f: CheckFolder) => {
+    setFolder(f);
+    setFolderChosen(true);
+    saveLocal("pf.check.folder", { f });
+  };
+  useEffect(() => {
+    const f = loadLocal<{ f: CheckFolder | null }>("pf.check.folder", { f: null }).f;
+    if (f === "customs" || f === "general") {
+      setFolder(f);
+      setFolderChosen(true);
+    }
+  }, []);
+  // noch nie einen Ordner gewählt: den zeigen, in dem etwas liegt
+  useEffect(() => {
+    if (folderChosen || !sets?.length) return;
+    if (!sets.some((s) => checkFolder(s) === "customs")) setFolder("general");
+  }, [sets, folderChosen]);
+  const folderLabel = (f: CheckFolder) => CHECK_FOLDERS.find((x) => x.id === f)?.label ?? f;
+  const shownSets = sets?.filter((s) => checkFolder(s) === folder);
+
   /** Für wen ein Set ist – wer prüft und verschickt, sieht so, an wen es geht */
   const customerOf = (set: string | null) => sets?.find((s) => s.name === set)?.customer ?? "";
   const editCustomer = (s: CheckSet) => {
-    const v = window.prompt(`Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\n(leer lassen = kein Kunde eingetragen)`, s.customer);
-    if (v !== null) act({ action: "customer", set: s.name, customer: v });
+    const v = window.prompt(
+      `Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\nMit Kunde liegt das Set unter Customs, ohne (leer lassen) unter General.`,
+      s.customer,
+    );
+    if (v === null) return;
+    act<{ customer: string }>({ action: "customer", set: s.name, customer: v }, (r) => {
+      const now = checkFolder({ customer: r.customer });
+      return now === checkFolder(s) ? "" : `„${s.name}“ liegt jetzt unter ${folderLabel(now)}.`;
+    });
   };
 
   /** Set umbenennen – der Server räumt den Namen auf (Leerzeichen → _) und sagt, wie es jetzt heißt */
@@ -430,8 +460,38 @@ export default function CheckPage() {
           <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter oder mit ☁ Mega direkt als Ordner auf dein Mega-Konto – mit Link zum Weiterschicken.</p>
         </div>
       )}
+      {!!sets?.length && (
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ordner">
+          {CHECK_FOLDERS.map((f) => {
+            const n = sets.filter((s) => checkFolder(s) === f.id).length;
+            const active = folder === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={active}
+                className={`flex min-h-14 items-center gap-2 rounded-2xl border px-3 text-left ${active ? "border-accent bg-accent/15 text-text" : "border-line bg-card text-soft"}`}
+                onClick={() => openFolder(f.id)}
+              >
+                <span className="text-xl" aria-hidden>
+                  {active ? "📂" : "📁"}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-medium">{f.label}</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs ${active ? "bg-accent text-white" : "bg-line text-soft"}`}>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {!!sets?.length && shownSets?.length === 0 && (
+        <p className="card p-4 text-sm text-muted">
+          {folder === "customs"
+            ? "Keine Customs. Ein Set landet hier, sobald ein Kunde eingetragen ist – beim Schicken aus der Galerie oder unter General mit „👤 Kunde eintragen“."
+            : "Nichts unter General. Hier liegen die Sets ohne Kunde."}
+        </p>
+      )}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {sets?.map((s) => {
+        {shownSets?.map((s) => {
           const open = s.count - s.kept;
           const finished = s.count > 0 && open === 0;
           return (
