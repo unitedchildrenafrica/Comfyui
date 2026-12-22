@@ -11,6 +11,7 @@ import { HdDialog } from "./HdDialog";
 import { AddToCut } from "../schnitt/AddToCut";
 import { sortClips } from "@/lib/cut";
 import { cleanSetName } from "@/lib/check";
+import { PromptCopy } from "@/components/PromptCopy";
 import { formatDuration } from "@/lib/format";
 
 interface Item {
@@ -89,6 +90,14 @@ export default function GalleryPage() {
       })}`,
     [folder, kind, day, tz],
   );
+  /** Prompts aller Bilder, die zum gewählten Ordner/Tag gehören (nicht nur der schon geladenen Seite) */
+  const promptsUrl = `/api/history?${new URLSearchParams({
+    prompts: "1",
+    tz,
+    ...(kind === "hd" ? { folder: HD_FOLDER } : { ...(folder ? { folder } : {}), nohd: "1" }),
+    ...(kind === "image" || kind === "video" ? { kind } : {}),
+    ...(day ? { day } : {}),
+  })}`;
   const load = useCallback(async () => {
     if (kind === "fav") return;
     try {
@@ -371,15 +380,18 @@ export default function GalleryPage() {
       setBusy(false);
     }
   };
-  // ---------- nach Check ✅ verschieben (aussortieren + herunterladen dort) ----------
-  const toCheck = async (json: { folders?: string[]; files?: { filename: string; subfolder: string }[]; name?: string }) => {
+  // ---------- nach Check ✅ kopieren (aussortieren + herunterladen dort) – die Galerie bleibt, wie sie ist ----------
+  /** Kunden-Frage beim Schicken nach Check. null = abgebrochen, "" = kein Kunde */
+  const askCustomer = (what: string) => window.prompt(`${what}\n\nWie heißt der Kunde?\nName oder E-Mail genau wie bei Patreon – dann gibt es im Check den Knopf „Zum Patreon-Chat“.\nMit Kunde landet das Set im Check unter Customs, ohne (leer lassen) unter General.`, "");
+  const toCheck = async (json: { folders?: string[]; files?: { filename: string; subfolder: string }[]; name?: string; customers?: Record<string, string>; customer?: string }) => {
     setBusy(true);
     setManageMsg(null);
     try {
-      const r = await api<{ sets: string[]; moved: number; failed: string[] }>("/api/check", { method: "POST", json: { action: "move", ...json } });
+      const r = await api<{ sets: string[]; copied: number; skipped: number; failed: string[] }>("/api/check", { method: "POST", json: { action: "copy", ...json } });
       setCheckMoved(r.sets);
+      const who = [...new Set([...Object.values(json.customers ?? {}), json.customer ?? ""].map((c) => c.trim()).filter(Boolean))].join(", ");
       setManageMsg(
-        `✅ ${r.moved} ${r.moved === 1 ? "Datei" : "Dateien"} nach Check verschoben (${r.sets.join(", ")})${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}`,
+        `✅ ${r.copied} ${r.copied === 1 ? "Datei" : "Dateien"} nach Check kopiert (${r.sets.join(", ")})${r.skipped ? ` · ${r.skipped} waren schon dort` : ""}${who ? ` · 👤 ${who}` : ""} – bleibt in der Galerie${r.failed.length ? ` · ${r.failed.length} fehlgeschlagen: ${r.failed[0]}` : ""}`,
       );
       return true;
     } catch (err) {
@@ -389,26 +401,24 @@ export default function GalleryPage() {
       setBusy(false);
     }
   };
-  const afterFolderMove = async (gone: string[]) => {
-    if (folder && gone.some((f) => folder === f || folder.startsWith(f + "/"))) setFolder("");
-    setPickedFolders(new Set());
-    setSelected(new Set());
-    await load();
-    loadDiskFolders(folderPick);
-    loadZipInfo();
-    loadFavs();
-  };
   const checkFolder = async () => {
-    if (!folder || !window.confirm(`Ordner „${folder}“ (${zipInfo?.files ?? 0} Dateien) nach Check ✅ verschieben?\n\nEr verschwindet aus der Galerie und wartet dann unter Check aufs Aussortieren.`)) return;
-    const f = folder;
-    if (await toCheck({ folders: [f] })) await afterFolderMove([f]);
+    if (!folder) return;
+    const customer = askCustomer(`Ordner „${folder}“ (${zipInfo?.files ?? 0} Dateien) nach Check ✅ kopieren?\nEr bleibt in der Galerie und wartet zusätzlich unter Check aufs Aussortieren.`);
+    if (customer === null) return;
+    await toCheck({ folders: [folder], customers: { [folder]: customer } });
   };
   const checkPickedFolders = async () => {
     if (!pickedTop.length) return;
     const names = pickedTop.map((f) => `• ${f} (${folderStats[f]?.files ?? 0})`).join("\n");
-    if (!window.confirm(`${pickedTop.length} Ordner mit zusammen ${pickedFiles} Dateien nach Check ✅ verschieben?\n${names}\n\nJeder Ordner wird dort ein eigenes Set.`)) return;
-    const list = pickedTop;
-    if (await toCheck({ folders: list })) await afterFolderMove(list);
+    if (!window.confirm(`${pickedTop.length} Ordner mit zusammen ${pickedFiles} Dateien nach Check ✅ kopieren?\n${names}\n\nJeder Ordner wird dort ein eigenes Set. In der Galerie bleibt alles.`)) return;
+    // jeder Ordner wird ein eigenes Set – also auch je Ordner ein Kunde
+    const customers: Record<string, string> = {};
+    for (const [i, f] of pickedTop.entries()) {
+      const customer = askCustomer(`Set ${i + 1} von ${pickedTop.length}: „${f}“`);
+      if (customer === null) return;
+      customers[f] = customer;
+    }
+    if (await toCheck({ folders: pickedTop, customers })) setPickedFolders(new Set());
   };
   const checkSelected = async () => {
     const list = selectedItems.map((i) => ({ filename: i.filename, subfolder: i.subfolder }));
@@ -416,17 +426,15 @@ export default function GalleryPage() {
     // Vorschlag: gemeinsamer Ordner der Auswahl (+ Tag, wenn nach Tag gefiltert)
     const subs = [...new Set(list.map((i) => i.subfolder))];
     const base = folder || (subs.length === 1 ? subs[0] : "") || "auswahl";
-    const name = window.prompt(`${list.length} ${list.length === 1 ? "Datei" : "Dateien"} nach Check ✅ verschieben.\n\nName für das Set:`, cleanSetName(day ? `${base}_${day}` : base) ?? "auswahl");
+    const name = window.prompt(`${list.length} ${list.length === 1 ? "Datei" : "Dateien"} nach Check ✅ kopieren (bleiben in der Galerie).\n\nName für das Set:`, cleanSetName(day ? `${base}_${day}` : base) ?? "auswahl");
     if (name === null) return;
     if (!cleanSetName(name)) {
       setManageMsg("Bitte einen Namen für das Set eingeben.");
       return;
     }
-    if (await toCheck({ files: list, name })) {
-      forget(list);
-      loadZipInfo();
-      loadDiskFolders(folderPick);
-    }
+    const customer = askCustomer(`Set „${cleanSetName(name)}“`);
+    if (customer === null) return;
+    if (await toCheck({ files: list, name, customer })) setSelected(new Set());
   };
   const fmtBytes = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
   const step = (d: number) => setOpen((o) => (o === null ? o : Math.min(shown.length - 1, Math.max(0, o + d))));
@@ -528,10 +536,10 @@ export default function GalleryPage() {
       )}
       {manage && (
         <section className="card space-y-2 p-3">
-          <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen, löschen oder mit ✅ nach Check verschieben.</p>
+          <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen, löschen oder mit ✅ nach Check kopieren.</p>
           {!day && canDelete && folder && zipInfo && zipInfo.files > 0 && (
             <button type="button" className="btn btn-primary w-full" disabled={busy} onClick={checkFolder}>
-              ✅ Ordner „{folder}“ nach Check verschieben ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
+              ✅ Ordner „{folder}“ nach Check kopieren ({zipInfo.files} {zipInfo.files === 1 ? "Datei" : "Dateien"})
             </button>
           )}
           {!day && canDelete && zipInfo && zipInfo.files > 0 && (
@@ -565,7 +573,7 @@ export default function GalleryPage() {
               </ul>
               {pickedTop.length > 0 && (
                 <button type="button" className="btn btn-primary min-h-11 w-full" disabled={busy} onClick={checkPickedFolders}>
-                  ✅ {pickedTop.length} Ordner nach Check verschieben ({pickedFiles} {pickedFiles === 1 ? "Datei" : "Dateien"})
+                  ✅ {pickedTop.length} Ordner nach Check kopieren ({pickedFiles} {pickedFiles === 1 ? "Datei" : "Dateien"})
                 </button>
               )}
               <div className="flex gap-2">
@@ -617,6 +625,9 @@ export default function GalleryPage() {
         <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}${wm ? "&wm=1" : ""}`} download>
           📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP{wm ? " 💧" : ""} ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
         </a>
+      )}
+      {kind !== "fav" && shown.length > 0 && (
+        <PromptCopy key={promptsUrl} url={promptsUrl} what={[kind === "hd" ? "HD" : folder ? `Ordner „${folder}“` : day ? "" : "ganze Galerie", day ? dayName : ""].filter(Boolean).join(", ")} />
       )}
       {items && kind !== "fav" && !shown.length && <p className="px-1 text-sm text-muted">Noch keine Outputs.</p>}
       <div className="grid grid-cols-3 gap-1.5">
@@ -693,7 +704,7 @@ export default function GalleryPage() {
               ✂️
             </button>
             {canDelete && (
-              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check verschieben">
+              <button type="button" className="btn btn-ghost min-h-11 flex-1 px-2" disabled={!selectedItems.length || busy} onClick={checkSelected} aria-label="Nach Check kopieren">
                 ✅
               </button>
             )}

@@ -175,6 +175,7 @@ export async function syncPatreon(): Promise<Snapshot> {
             tierIds: Array.isArray(tierRel) ? tierRel.map((t) => t.id) : [],
             url: userId ? str(users.get(userId)?.attributes.url) : null,
             discordId: userId ? discordIdOf(users.get(userId)?.attributes.social_connections) : null,
+            userId,
           });
         }
         cursor = res.meta?.pagination?.cursors?.next ?? null;

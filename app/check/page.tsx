@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { CheckMergeDialog } from "@/components/CheckMerge";
+import { CheckTitleDialog } from "@/components/CheckTitle";
+import { MegaDialog, MegaUploads } from "@/components/Mega";
 import { ErrorBox } from "@/components/ui";
-import { type CheckItem, type CheckSet, nextOpen } from "@/lib/check";
+import { CHECK_FOLDERS, type CheckFolder, type CheckItem, type CheckSet, checkFolder, nextOpen } from "@/lib/check";
 import { api, loadLocal, saveLocal } from "@/lib/client";
+import { type MegaUpload, megaActive } from "@/lib/mega";
 
 const fileUrl = (set: string, name: string, extra: Record<string, string> = {}) => `/api/check/file?${new URLSearchParams({ set, name, ...extra })}`;
 const size = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1e6))} MB`);
@@ -42,18 +46,94 @@ export default function CheckPage() {
     api<{ ready: boolean }>("/api/watermark").then((r) => setWmReady(r.ready), () => {});
   }, [load]);
 
-  const act = async (json: Record<string, unknown>, done?: string) => {
+  // ---------- Mega: Set als Ordner aufs eigene Konto, danach Freigabe-Link ----------
+  const [mega, setMega] = useState<{ set: string; count: number; bytes: number } | null>(null);
+  const [uploads, setUploads] = useState<MegaUpload[]>([]);
+  const loadUploads = useCallback(() => {
+    api<{ uploads: MegaUpload[] }>("/api/mega").then((r) => setUploads(r.uploads), () => {});
+  }, []);
+  useEffect(loadUploads, [loadUploads]);
+  const uploading = uploads.some(megaActive);
+  useEffect(() => {
+    if (!uploading) return;
+    const t = setInterval(loadUploads, 2000);
+    return () => clearInterval(t);
+  }, [uploading, loadUploads]);
+
+  const act = async <T,>(json: Record<string, unknown>, done?: string | ((r: T) => string)) => {
     setBusy(true);
     setMsg(null);
+    setError(null);
     try {
-      await api("/api/check", { method: "POST", json });
-      if (done) setMsg(done);
+      const r = await api<T>("/api/check", { method: "POST", json });
+      if (done) setMsg((typeof done === "string" ? done : done(r)) || null);
       await load();
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setBusy(false);
     }
+  };
+
+  // ---------- Drei Ordner: Customs (Sets mit Kunde), General (ohne Kunde), Own (von Hand dorthin gelegt) ----------
+  const [folder, setFolder] = useState<CheckFolder>("customs");
+  const [folderChosen, setFolderChosen] = useState(false);
+  const openFolder = (f: CheckFolder) => {
+    setFolder(f);
+    setFolderChosen(true);
+    saveLocal("pf.check.folder", { f });
+  };
+  useEffect(() => {
+    const f = loadLocal<{ f: CheckFolder | null }>("pf.check.folder", { f: null }).f;
+    if (CHECK_FOLDERS.some((x) => x.id === f) && f) {
+      setFolder(f);
+      setFolderChosen(true);
+    }
+  }, []);
+  // noch nie einen Ordner gewählt: den zeigen, in dem etwas liegt
+  useEffect(() => {
+    if (folderChosen || !sets?.length) return;
+    const first = CHECK_FOLDERS.find((f) => sets.some((s) => checkFolder(s) === f.id));
+    if (first) setFolder(first.id);
+  }, [sets, folderChosen]);
+  const folderLabel = (f: CheckFolder) => CHECK_FOLDERS.find((x) => x.id === f)?.label ?? f;
+  const shownSets = sets?.filter((s) => checkFolder(s) === folder);
+
+  /** Für wen ein Set ist – wer prüft und verschickt, sieht so, an wen es geht */
+  const customerOf = (set: string | null) => sets?.find((s) => s.name === set)?.customer ?? "";
+  const editCustomer = (s: CheckSet) => {
+    const v = window.prompt(
+      `Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\nMit Kunde liegt das Set unter Customs, ohne (leer lassen) unter General${s.own ? " – dieses hier bleibt aber unter Own, bis du es zurücklegst" : ""}.`,
+      s.customer,
+    );
+    if (v === null) return;
+    act<{ customer: string }>({ action: "customer", set: s.name, customer: v }, (r) => {
+      const now = checkFolder({ customer: r.customer, own: s.own });
+      return now === checkFolder(s) ? "" : `„${s.name}“ liegt jetzt unter ${folderLabel(now)}.`;
+    });
+  };
+  /** Nach „Own“ legen (darum kümmere ich mich selbst) – oder von dort zurück nach Customs/General */
+  const toggleOwn = (s: CheckSet) => act({ action: "own", set: s.name, own: !s.own }, `„${s.name}“ liegt jetzt unter ${folderLabel(checkFolder({ customer: s.customer, own: !s.own }))}.`);
+
+  /** Set umbenennen – der Server räumt den Namen auf (Leerzeichen → _) und sagt, wie es jetzt heißt */
+  const renameSet = (s: CheckSet) => {
+    const v = window.prompt(`Neuer Name für „${s.name}“?\n\nErlaubt sind Buchstaben, Ziffern, - _ und . (aus Leerzeichen wird _).`, s.name);
+    if (v === null || v.trim() === s.name) return;
+    act<{ name: string }>({ action: "rename", set: s.name, name: v }, (r) => `„${s.name}“ heißt jetzt „${r.name}“`).then(loadUploads);
+  };
+
+  // ---------- Zwei Sets zusammenlegen („Set_1_bonus“ → „Set_1“) ----------
+  const [mergeFrom, setMergeFrom] = useState<CheckSet | null>(null);
+  const mergeInto = (into: CheckSet) => {
+    const from = mergeFrom;
+    if (!from) return;
+    const customers = from.customer && into.customer && from.customer !== into.customer ? `\n\nKunde bleibt „${into.customer}“ (bei „${from.name}“ stand „${from.customer}“).` : "";
+    if (!window.confirm(`${files(from.count)} aus „${from.name}“ nach „${into.name}“ verschieben?\n\n„${from.name}“ gibt es danach nicht mehr – es bleibt nur „${into.name}“.${customers}`)) return;
+    setMergeFrom(null);
+    act<{ moved: number; duplicates: number }>(
+      { action: "merge", set: from.name, into: into.name },
+      (r) => `${files(r.moved)} aus „${from.name}“ ${r.moved === 1 ? "liegt" : "liegen"} jetzt in „${into.name}“${r.duplicates ? ` · ${r.duplicates} ${r.duplicates === 1 ? "war" : "waren"} dort schon vorhanden` : ""}.`,
+    ).then(loadUploads);
   };
 
   // ---------- Prüfen ----------
@@ -65,11 +145,26 @@ export default function CheckPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [loadingSet, setLoadingSet] = useState(false);
 
+  // ---------- Bilder benennen: Titel eingeben → Titel 1, Titel 2 … ----------
+  const [naming, setNaming] = useState<{ set: string; count: number; title: string } | null>(null);
+  const [namingBusy, setNamingBusy] = useState(false);
+  const [namingError, setNamingError] = useState<string | null>(null);
+  /** Titel und „schon so benannt?“ des Sets, das gerade geprüft wird */
+  const [reviewTitle, setReviewTitle] = useState({ title: "", named: false });
+  /** in dieser Prüfung schon nach dem Titel gefragt */
+  const askedTitle = useRef(false);
+  const askTitle = (set: string, count: number, title: string) => {
+    setNamingError(null);
+    setNaming({ set, count, title });
+  };
+
   const openSet = async (set: string) => {
     setLoadingSet(true);
     setReviewError(null);
     try {
-      const r = await api<{ items: CheckItem[]; trash: number }>(`/api/check?set=${encodeURIComponent(set)}`);
+      const r = await api<{ items: CheckItem[]; trash: number; title: string; named: boolean }>(`/api/check?set=${encodeURIComponent(set)}`);
+      setReviewTitle({ title: r.title, named: r.named });
+      askedTitle.current = false;
       setItems(r.items);
       setIdx(Math.max(0, nextOpen(r.items, 0)));
       setHistory([]);
@@ -89,6 +184,43 @@ export default function CheckPage() {
   const open = items.filter((i) => !i.kept).length;
   const done = review !== null && open === 0;
   const current = review !== null && !done ? items[idx] : null;
+
+  // Gerade fertig geprüft (letztes Bild entschieden): nach dem Titel für die Bilder fragen
+  useEffect(() => {
+    if (!review || !done || !items.length || !history.length || reviewTitle.named || askedTitle.current) return;
+    askedTitle.current = true;
+    askTitle(review, items.length, reviewTitle.title);
+  }, [review, done, items.length, history.length, reviewTitle]);
+
+  const saveTitle = async (title: string) => {
+    if (!naming) return;
+    const { set } = naming;
+    setNamingBusy(true);
+    setNamingError(null);
+    try {
+      const r = await api<{ title: string; count: number; renamed: number }>("/api/check", { method: "POST", json: { action: "title", set, title } });
+      const said = r.count === 1 ? `Das Bild in „${set}“ heißt jetzt „${r.title} 1“.` : `Die ${r.count} Dateien in „${set}“ heißen jetzt „${r.title} 1“ bis „${r.title} ${r.count}“.`;
+      setNaming(null);
+      if (review === set) {
+        // die Namen haben sich geändert: Liste neu holen (Rückgängig bezieht sich auf die alten Namen)
+        const fresh = await api<{ items: CheckItem[]; title: string; named: boolean }>(`/api/check?set=${encodeURIComponent(set)}`);
+        setItems(fresh.items);
+        setIdx(Math.max(0, nextOpen(fresh.items, 0)));
+        setHistory([]);
+        setReviewTitle({ title: fresh.title, named: fresh.named });
+        setReviewError(null);
+      }
+      setMsg(said);
+      await load();
+    } catch (err) {
+      setNamingError((err as Error).message);
+    } finally {
+      setNamingBusy(false);
+    }
+  };
+  const titleDialog = naming && (
+    <CheckTitleDialog key={naming.set} set={naming.set} count={naming.count} initial={naming.title} busy={namingBusy} error={namingError} onSave={saveTitle} onClose={() => setNaming(null)} />
+  );
 
   /** Aktion an den Server; schlägt sie fehl, den echten Stand neu laden */
   const send = (set: string, action: string, file: string) =>
@@ -154,7 +286,8 @@ export default function CheckPage() {
 
   // Tastatur (iPad mit Tastatur, PC): → / Enter = behalten, ← / Entf = aussortieren, Z = Rückgängig
   useEffect(() => {
-    if (review === null) return;
+    // im Titel-Feld gehören die Tasten dem Feld
+    if (review === null || naming) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" || e.key === "Enter") decide("keep");
       else if (e.key === "ArrowLeft" || e.key === "Delete" || e.key === "Backspace") decide("drop");
@@ -180,6 +313,25 @@ export default function CheckPage() {
     img.src = fileUrl(review, upcoming.name);
   }, [review, upcoming, current]);
 
+  const megaDialog = mega && (
+    <MegaDialog
+      set={mega.set}
+      customer={customerOf(mega.set)}
+      count={mega.count}
+      bytes={mega.bytes}
+      wm={wm}
+      onClose={() => setMega(null)}
+      onStarted={(u) => {
+        setMega(null);
+        setUploads((list) => [u, ...list]);
+        setTimeout(loadUploads, 600);
+        setMsg(`☁ „${u.name}“ wird zu Mega hochgeladen – den Link findest du gleich unter Mega-Uploads.`);
+        // aus der Prüfung zurück zur Übersicht: dort steht der Fortschritt
+        if (review !== null) closeReview();
+      }}
+    />
+  );
+
   if (review !== null) {
     const kept = items.filter((i) => i.kept).length;
     return (
@@ -194,6 +346,7 @@ export default function CheckPage() {
             </button>
             <span className="min-w-0 flex-1 truncate text-center">
               <span className="font-medium">{review}</span>
+              {customerOf(review) && <span className="text-accent"> · 👤 {customerOf(review)}</span>}
               <span className="text-muted">
                 {" "}
                 · {open} offen · {kept} ✓{dropped ? ` · ${dropped} ✗` : ""}
@@ -259,11 +412,26 @@ export default function CheckPage() {
               <p className="text-sm text-muted">
                 {kept} behalten{dropped ? ` · ${dropped} aussortiert` : ""}
               </p>
+              {items.length > 0 && reviewTitle.named && (
+                <p className="text-sm text-soft">
+                  🏷 Die Bilder heißen „{reviewTitle.title} 1“{items.length > 1 ? ` bis „${reviewTitle.title} ${items.length}“` : ""}
+                </p>
+              )}
               <div className="flex w-full max-w-sm flex-col gap-2">
+                {items.length > 0 && (
+                  <button type="button" className="btn btn-ghost" onClick={() => askTitle(review, items.length, reviewTitle.title)}>
+                    🏷 {reviewTitle.named ? "Bilder anders benennen" : "Bilder benennen"}
+                  </button>
+                )}
                 {items.length > 0 && (
                   <a className="btn btn-primary h-14 text-lg" href={zipUrl(review)} download>
                     ⬇ {files(items.length)} als ZIP{wm ? " 💧" : ""}
                   </a>
+                )}
+                {items.length > 0 && (
+                  <button type="button" className="btn btn-ghost h-14 text-lg" onClick={() => setMega({ set: review, count: items.length, bytes: items.reduce((n, i) => n + i.size, 0) })}>
+                    ☁ Zu Mega hochladen{wm ? " 💧" : ""}
+                  </button>
                 )}
                 {history.length > 0 && (
                   <button type="button" className="btn btn-ghost" onClick={undo}>
@@ -313,6 +481,8 @@ export default function CheckPage() {
             </button>
           </div>
         )}
+        {megaDialog}
+        {titleDialog}
       </div>
     );
   }
@@ -339,10 +509,11 @@ export default function CheckPage() {
               saveLocal("pf.gallery.wm", e.target.checked);
             }}
           />
-          <span className="flex-1">💧 mit Wasserzeichen herunterladen</span>
+          <span className="flex-1">💧 mit Wasserzeichen herunterladen / hochladen</span>
           <span className="text-xs text-muted">{wmOn ? "an" : "aus"}</span>
         </label>
       )}
+      <MegaUploads uploads={uploads} onChange={loadUploads} />
       {sets === null && !error && <p className="px-1 text-sm text-muted">Lade …</p>}
       {sets?.length === 0 && (
         <div className="card space-y-2 p-4 text-sm text-muted">
@@ -352,13 +523,45 @@ export default function CheckPage() {
             <Link href="/galerie" className="text-accent underline">
               Galerie
             </Link>{" "}
-            auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check verschieben</b>.
+            auf <b>Verwalten</b> tippen, einen Ordner wählen oder Bilder auswählen und dann <b>✅ Nach Check kopieren</b>. In der Galerie bleibt alles.
           </p>
-          <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter.</p>
+          <p>Hier gehst du das Set dann Bild für Bild durch: ✗ aussortieren, ✓ behalten. Danach lädst du es als ZIP herunter oder mit ☁ Mega direkt als Ordner auf dein Mega-Konto – mit Link zum Weiterschicken.</p>
         </div>
       )}
+      {!!sets?.length && (
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Ordner">
+          {CHECK_FOLDERS.map((f) => {
+            const n = sets.filter((s) => checkFolder(s) === f.id).length;
+            const active = folder === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={active}
+                className={`flex min-h-14 items-center gap-1.5 rounded-2xl border px-2.5 text-left ${active ? "border-accent bg-accent/15 text-text" : "border-line bg-card text-soft"}`}
+                onClick={() => openFolder(f.id)}
+              >
+                <span className="hidden text-xl sm:inline" aria-hidden>
+                  {active ? "📂" : "📁"}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium sm:text-base">{f.label}</span>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${active ? "bg-accent text-white" : "bg-line text-soft"}`}>{n}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {!!sets?.length && shownSets?.length === 0 && (
+        <p className="card p-4 text-sm text-muted">
+          {folder === "customs"
+            ? "Keine Customs. Ein Set landet hier, sobald ein Kunde eingetragen ist – beim Schicken aus der Galerie oder unter General mit „👤 Kunde eintragen“."
+            : folder === "general"
+              ? "Nichts unter General. Hier liegen die Sets ohne Kunde."
+              : "Nichts unter Own. Hierhin legst du Sets, um die du dich selbst kümmern musst: an der Set-Karte auf „📌 Nach Own“ tippen."}
+        </p>
+      )}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {sets?.map((s) => {
+        {shownSets?.map((s) => {
           const open = s.count - s.kept;
           const finished = s.count > 0 && open === 0;
           return (
@@ -376,6 +579,7 @@ export default function CheckPage() {
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col justify-center gap-1">
                   <span className="truncate font-medium">{s.name}</span>
+                  {s.customer && <span className="truncate text-sm font-medium text-accent">👤 {s.customer}</span>}
                   <span className="text-xs text-muted">
                     {files(s.count)}
                     {s.bytes ? ` · ${size(s.bytes)}` : ""}
@@ -389,14 +593,49 @@ export default function CheckPage() {
                   </span>
                 </span>
               </button>
-              <div className="grid grid-cols-[1fr_1fr_auto] gap-2 px-3 pb-3">
-                <button type="button" className="btn btn-primary" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
+              <div className="flex flex-wrap items-center gap-x-3 px-3 pb-1 text-xs">
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} onClick={() => editCustomer(s)}>
+                  {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
+                </button>
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} umbenennen`} onClick={() => renameSet(s)}>
+                  ✎ Set umbenennen
+                </button>
+                {s.count > 0 && (
+                  <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Bilder in Set ${s.name} benennen`} onClick={() => askTitle(s.name, s.count, s.title ?? "")}>
+                    🏷 Bilder benennen
+                  </button>
+                )}
+                {(sets?.length ?? 0) > 1 && (
+                  <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} in ein anderes Set legen`} onClick={() => setMergeFrom(s)}>
+                    ↪ In anderes Set
+                  </button>
+                )}
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={s.own ? `Set ${s.name} aus Own zurücklegen` : `Set ${s.name} nach Own verschieben`} onClick={() => toggleOwn(s)}>
+                  {s.own ? `↩ Zurück nach ${folderLabel(checkFolder({ customer: s.customer }))}` : "📌 Nach Own"}
+                </button>
+                {s.chatUrl ? (
+                  <a className="flex min-h-9 items-center text-accent underline" href={s.chatUrl} target="_blank" rel="noreferrer">
+                    💬 Zum Patreon-Chat
+                  </a>
+                ) : s.chatMissing ? (
+                  <span className="text-amber-200">nicht bei Patreon gefunden</span>
+                ) : null}
+              </div>
+              <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3 pb-3">
+                <button type="button" className="btn btn-primary px-2" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
                   {finished ? "Ansehen" : s.kept ? "▶ Weiter" : "▶ Prüfen"}
                 </button>
                 {s.count ? (
-                  <a className="btn btn-ghost" href={zipUrl(s.name)} download>
+                  <a className="btn btn-ghost px-2" href={zipUrl(s.name)} download>
                     ⬇ ZIP{wm ? " 💧" : ""}
                   </a>
+                ) : (
+                  <span />
+                )}
+                {s.count ? (
+                  <button type="button" className="btn btn-ghost px-2" aria-label={`Set ${s.name} zu Mega hochladen`} onClick={() => setMega({ set: s.name, count: s.count, bytes: s.bytes })}>
+                    ☁ Mega{wm ? " 💧" : ""}
+                  </button>
                 ) : (
                   <span />
                 )}
@@ -428,6 +667,11 @@ export default function CheckPage() {
           );
         })}
       </ul>
+      {megaDialog}
+      {titleDialog}
+      {mergeFrom && sets && (
+        <CheckMergeDialog from={mergeFrom} sets={sets} busy={busy} thumb={(s) => (s.cover ? fileUrl(s.name, s.cover, { thumb: "1" }) : null)} onPick={mergeInto} onClose={() => setMergeFrom(null)} />
+      )}
     </main>
   );
 }

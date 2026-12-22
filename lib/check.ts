@@ -11,6 +11,18 @@ export interface CheckSet {
   trash: number;
   cover: string | null;
   updatedAt: number;
+  /** Für wen das Set ist („“ = nicht eingetragen) */
+  customer: string;
+  /** Von Hand nach „Own“ gelegt: darum kümmert sich der Besitzer selbst */
+  own?: boolean;
+  /** Titel, nach dem die Dateien benannt wurden („Rapunzel“ → Rapunzel 1, Rapunzel 2 …), „“ = noch keiner */
+  title?: string;
+  /** Alle Dateien heißen schon nach dem Titel */
+  named?: boolean;
+  /** Patreon-Chat dieses Kunden, falls er unter den Mitgliedern gefunden wurde */
+  chatUrl?: string | null;
+  /** Kunde eingetragen, aber bei Patreon nicht (eindeutig) gefunden */
+  chatMissing?: boolean;
 }
 
 export interface CheckItem {
@@ -29,6 +41,18 @@ export function checkKind(name: string): "image" | "video" | null {
   return null;
 }
 
+/**
+ * Die drei Ordner im Check-Tab: Sets mit Kunde sind Customs, alle anderen General – außer denen,
+ * die von Hand nach Own gelegt wurden (darum kümmert sich der Besitzer selbst).
+ */
+export type CheckFolder = "customs" | "general" | "own";
+export const CHECK_FOLDERS: readonly { id: CheckFolder; label: string }[] = [
+  { id: "customs", label: "Customs" },
+  { id: "general", label: "General" },
+  { id: "own", label: "Own" },
+];
+export const checkFolder = (set: { customer: string; own?: boolean }): CheckFolder => (set.own ? "own" : set.customer.trim() ? "customs" : "general");
+
 /** Set-Name: Buchstaben, Ziffern, - _ . (wie Galerie-Ordner), nicht mit Punkt beginnend, höchstens 80 Zeichen */
 export function cleanSetName(raw: string): string | null {
   const name = String(raw ?? "")
@@ -40,6 +64,44 @@ export function cleanSetName(raw: string): string | null {
     .replace(/^\.+/, "")
     .slice(0, 80);
   return name || null;
+}
+
+/** Kundenname am Set: wie eingegeben, nur aufgeräumt (eine Zeile, höchstens 80 Zeichen) */
+export function cleanCustomer(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+}
+
+/**
+ * Titel, nach dem die Dateien eines Sets benannt werden: wie eingegeben, nur ohne Zeichen, die in
+ * Dateinamen stören (Pfadtrenner, Anführungszeichen …), und nicht mit - oder . am Anfang. Höchstens 60 Zeichen.
+ */
+export function cleanFileTitle(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[^\p{L}\p{N} _\-.()&+,!]/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[-.\s]+/, "")
+    .slice(0, 60)
+    .replace(/[.\s]+$/, "");
+}
+
+/** „Rapunzel“, 3, „.png“ → „Rapunzel 3.png“ */
+export const titledName = (title: string, n: number, ext: string) => `${title} ${n}${ext}`;
+
+/** Heißen alle Dateien schon „<Titel> <Zahl>.<Endung>“? */
+export function filesNamed(title: string, names: string[]): boolean {
+  if (!title || !names.length) return false;
+  return names.every((n) => {
+    const dot = n.lastIndexOf(".");
+    const base = dot > 0 ? n.slice(0, dot) : n;
+    return base.startsWith(`${title} `) && /^\d+$/.test(base.slice(title.length + 1));
+  });
 }
 
 /** Freier Dateiname im Set: „a.png“ → „a_2.png“, wenn „a.png“ schon vergeben ist */
