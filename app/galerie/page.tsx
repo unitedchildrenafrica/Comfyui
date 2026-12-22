@@ -11,6 +11,7 @@ import { HdDialog } from "./HdDialog";
 import { AddToCut } from "../schnitt/AddToCut";
 import { sortClips } from "@/lib/cut";
 import { cleanSetName } from "@/lib/check";
+import { PromptCopy } from "@/components/PromptCopy";
 import { formatDuration } from "@/lib/format";
 
 interface Item {
@@ -89,6 +90,14 @@ export default function GalleryPage() {
       })}`,
     [folder, kind, day, tz],
   );
+  /** Prompts aller Bilder, die zum gewählten Ordner/Tag gehören (nicht nur der schon geladenen Seite) */
+  const promptsUrl = `/api/history?${new URLSearchParams({
+    prompts: "1",
+    tz,
+    ...(kind === "hd" ? { folder: HD_FOLDER } : { ...(folder ? { folder } : {}), nohd: "1" }),
+    ...(kind === "image" || kind === "video" ? { kind } : {}),
+    ...(day ? { day } : {}),
+  })}`;
   const load = useCallback(async () => {
     if (kind === "fav") return;
     try {
@@ -616,6 +625,9 @@ export default function GalleryPage() {
         <a className="btn btn-ghost w-full" href={`/api/zip?folder=${encodeURIComponent(folder)}${wm ? "&wm=1" : ""}`} download>
           📦 {folder ? `Ordner „${folder}“` : "Alles"} als ZIP{wm ? " 💧" : ""} ({zipInfo.files} Dateien, {zipInfo.bytes >= 1e9 ? `${(zipInfo.bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(zipInfo.bytes / 1e6))} MB`})
         </a>
+      )}
+      {kind !== "fav" && shown.length > 0 && (
+        <PromptCopy key={promptsUrl} url={promptsUrl} what={[kind === "hd" ? "HD" : folder ? `Ordner „${folder}“` : day ? "" : "ganze Galerie", day ? dayName : ""].filter(Boolean).join(", ")} />
       )}
       {items && kind !== "fav" && !shown.length && <p className="px-1 text-sm text-muted">Noch keine Outputs.</p>}
       <div className="grid grid-cols-3 gap-1.5">

@@ -8,6 +8,7 @@ import { deletedMap, isDeleted, listMirrored } from "@/lib/server/mirror";
 import { serverMode } from "@/lib/server/podLink";
 import { batchPositions, getJobs } from "@/lib/server/store";
 import { afterCursor, galleryCursor, orderGallery } from "@/lib/galleryOrder";
+import { exportPrompts } from "@/lib/promptExport";
 import { cutExportFiles } from "@/lib/server/cuts";
 import { outputDirAvailable, resolveOutputFile } from "@/lib/server/zip";
 
@@ -27,6 +28,10 @@ const key = (f: { subfolder: string; filename: string }) => `${f.subfolder}/${f.
  * Neueste zuerst (ein Batch bleibt zusammen, in der Reihenfolge seiner Blöcke), seitenweise: „next“ ist der Cursor für die nächste Seite (null = Ende). Ordner und
  * Bild/Video filtert der Server – sonst fielen ältere Ordner nach ein paar großen Batches aus der Liste.
  * „days“: alle Tage (in der Zeitzone tz) mit Anzahl, nach Ordner/Art gefiltert, aber vor dem Tag-Filter.
+ *
+ * Mit prompts=1 statt der Liste: die Prompts all dieser Bilder als ein Text im Batch-Format
+ * → { text, count, files, duplicates, missing } (ohne Seiten; älteste zuerst, ein Batch ab Block 1).
+ * Zusätzlich download=1: derselbe Text als Datei.
  */
 export async function GET(req: NextRequest) {
   try {
@@ -104,6 +109,16 @@ export async function GET(req: NextRequest) {
     // durcheinander fertig gemacht haben. Feste Reihenfolge, damit der Cursor nichts doppelt liefert.
     const batches = await batchPositions();
     orderGallery(rows, (r) => key(r.file), (r) => batches.get(r.promptId));
+    if (q.get("prompts") === "1") {
+      const ids = [...new Set(rows.map((r) => r.promptId))].reverse();
+      const jobs = await getJobs(ids);
+      const result = exportPrompts(ids.map((id) => jobs[id]));
+      if (q.get("download") === "1") {
+        const name = ["prompts", folder.replace(/[^A-Za-z0-9_.-]+/g, "_"), day].filter(Boolean).join("_");
+        return new Response(`${result.text}\n`, { headers: { "content-type": "text/plain; charset=utf-8", "content-disposition": `attachment; filename="${name}.txt"`, "cache-control": "no-store" } });
+      }
+      return Response.json({ ...result, files: rows.length });
+    }
     if (before) rows = afterCursor(rows, before, (r) => key(r.file));
     const more = rows.length > limit;
     rows = rows.slice(0, limit);
