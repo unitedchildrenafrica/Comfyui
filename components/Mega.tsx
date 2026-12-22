@@ -499,6 +499,15 @@ export function MegaUploads({ uploads, onChange }: { uploads: MegaUpload[]; onCh
                     </a>
                   </div>
                   <MegaShare link={u.link} messages={messages} choice={choice} onChoice={choose} onSave={saveMessage} />
+                  {u.chatUrl ? (
+                    <a className="btn btn-ghost min-h-11 w-full text-center text-sm" href={u.chatUrl} target="_blank" rel="noreferrer">
+                      💬 Zum Patreon-Chat{u.customer ? ` von ${u.customer}` : ""}
+                    </a>
+                  ) : u.chatMissing ? (
+                    <p className="text-xs text-amber-200">
+                      „{u.customer}“ steht so nicht (eindeutig) bei deinen Patreon-Mitgliedern. Im Set auf „✎ Kunde ändern“ und Name oder E-Mail genau wie bei Patreon eintragen – dann erscheint hier „Zum Chat“.
+                    </p>
+                  ) : null}
                 </div>
               )}
               <div className="flex justify-end">

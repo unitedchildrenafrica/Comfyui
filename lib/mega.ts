@@ -32,6 +32,11 @@ export interface MegaUpload {
   wm: boolean;
   /** Für wen das Set ist (aus dem Check-Tab) – damit beim Link klar ist, an wen er geht */
   customer?: string;
+  /** Set im Check-Tab, aus dem hochgeladen wurde – wird der Kunde dort korrigiert, gilt das auch hier */
+  set?: string;
+  /** Patreon-Chat des Kunden bzw. „nicht gefunden“ – nur in der Anzeige, wird nicht gespeichert */
+  chatUrl?: string | null;
+  chatMissing?: boolean;
   createdAt: number;
   finishedAt?: number;
 }

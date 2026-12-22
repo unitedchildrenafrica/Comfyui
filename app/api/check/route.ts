@@ -2,19 +2,22 @@ import type { NextRequest } from "next/server";
 import { CheckError, copyToCheck, deleteSet, dropItem, keepItem, listItems, listSets, purgeTrash, resetSet, setCustomer, undoItem } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import type { FileRef } from "@/lib/server/outputs";
+import { patreonChats } from "@/lib/server/patreonChat";
 import { outputDirAvailable } from "@/lib/server/zip";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 /**
- * GET /api/check           → { sets }
+ * GET /api/check           → { sets }   (je Set auch chatUrl/chatMissing: Patreon-Chat des Kunden)
  * GET /api/check?set=name  → { items, trash }
  */
 export async function GET(req: NextRequest) {
   try {
     const set = req.nextUrl.searchParams.get("set");
-    return Response.json(set ? await listItems(set) : { sets: await listSets() });
+    if (set) return Response.json(await listItems(set));
+    const chat = await patreonChats();
+    return Response.json({ sets: (await listSets()).map((s) => ({ ...s, ...chat(s.customer) })) });
   } catch (err) {
     return err instanceof CheckError ? badRequest(err.message) : errorResponse(err);
   }

@@ -125,6 +125,8 @@ describe("Patreon-Abfrage", () => {
     expect(snap.members[1].url).toBe("https://www.patreon.com/ben");
     // Discord-ID aus den verbundenen Konten (nur wer Discord bei Patreon verbunden hat)
     expect(snap.members.map((m) => m.discordId)).toEqual([null, "123456789012345678", null]);
+    // User-Nummer bei Patreon – aus ihr wird die Adresse des Chats („Zum Chat“ im Check)
+    expect(snap.members.map((m) => m.userId)).toEqual(["u1", "u2", "u3"]);
     expect(seen.some((s) => decodeURIComponent(s.url).includes("fields[user]=url,social_connections"))).toBe(true);
     expect(snap.tiers.map((t) => t.title)).toEqual(["Fan", "Inner Circle"]);
     expect(seen[0].auth).toBe("Bearer alt-abgelaufen");

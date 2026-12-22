@@ -109,7 +109,7 @@ export async function listUploads(): Promise<MegaUpload[]> {
   return (await list()).map((u) => ({ ...u, failed: [...u.failed] }));
 }
 
-export async function startUpload(input: { name: string; targetId: string | null; targetPath: string; files: UploadFile[]; wm: boolean; customer?: string }, deps: UploadDeps): Promise<MegaUpload> {
+export async function startUpload(input: { name: string; targetId: string | null; targetPath: string; files: UploadFile[]; wm: boolean; customer?: string; set?: string }, deps: UploadDeps): Promise<MegaUpload> {
   const name = cleanMegaName(input.name);
   if (!name) throw new Error("Name für den Mega-Ordner fehlt");
   if (!input.files.length) throw new Error("Das Set ist leer");
@@ -128,6 +128,7 @@ export async function startUpload(input: { name: string; targetId: string | null
     failed: [],
     wm: !!input.wm,
     ...(input.customer ? { customer: input.customer } : {}),
+    ...(input.set ? { set: input.set } : {}),
     createdAt: Date.now(),
   };
   all.unshift(upload);

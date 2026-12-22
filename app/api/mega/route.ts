@@ -3,6 +3,7 @@ import { CheckError, customerOf, setFiles } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { MegaError, megaBackend } from "@/lib/server/megaBackend";
 import { getMegaMessages, saveMegaMessages } from "@/lib/server/megaMessages";
+import { patreonChats } from "@/lib/server/patreonChat";
 import { cancelUpload, forgetUpload, listUploads, startUpload } from "@/lib/server/megaUploads";
 import { applyWatermark, watermarkReady } from "@/lib/server/watermark";
 
@@ -22,7 +23,15 @@ export async function GET(req: NextRequest) {
     if (q.get("messages")) return Response.json({ messages: await getMegaMessages() });
     const mega = await megaBackend();
     if (q.get("folders")) return Response.json(await mega.folders(q.get("id") || null, q.get("fresh") === "1"));
-    return Response.json({ ...(await mega.status()), uploads: await listUploads() });
+    const chat = await patreonChats();
+    const uploads = await Promise.all(
+      (await listUploads()).map(async (u) => {
+        // wurde der Kunde im Check inzwischen korrigiert, gilt der neue Name
+        const customer = (u.set && (await customerOf(u.set))) || u.customer;
+        return { ...u, customer, ...chat(customer ?? "") };
+      }),
+    );
+    return Response.json({ ...(await mega.status()), uploads });
   } catch (err) {
     return fail(err);
   }
@@ -57,7 +66,7 @@ export async function POST(req: NextRequest) {
         const wm = b.wm === true;
         if (wm && !(await watermarkReady())) return badRequest("Kein Wasserzeichen eingerichtet (Einstellungen → Wasserzeichen)");
         const upload = await startUpload(
-          { name: str(b.name) || set, targetId: str(b.targetId) || null, targetPath: str(b.targetPath), files, wm, customer: await customerOf(set) },
+          { name: str(b.name) || set, targetId: str(b.targetId) || null, targetPath: str(b.targetPath), files, wm, customer: await customerOf(set), set },
           { open: (parentId, name) => mega.open(parentId, name), apply: applyWatermark },
         ).catch((err) => {
           throw new MegaError((err as Error).message);

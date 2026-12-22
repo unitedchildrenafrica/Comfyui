@@ -75,7 +75,7 @@ export default function CheckPage() {
   /** Für wen ein Set ist – wer prüft und verschickt, sieht so, an wen es geht */
   const customerOf = (set: string | null) => sets?.find((s) => s.name === set)?.customer ?? "";
   const editCustomer = (s: CheckSet) => {
-    const v = window.prompt(`Wie heißt der Kunde für „${s.name}“?\n\n(leer lassen = kein Kunde eingetragen)`, s.customer);
+    const v = window.prompt(`Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\n(leer lassen = kein Kunde eingetragen)`, s.customer);
     if (v !== null) act({ action: "customer", set: s.name, customer: v });
   };
 
@@ -440,9 +440,18 @@ export default function CheckPage() {
                   </span>
                 </span>
               </button>
-              <button type="button" className="min-h-9 px-3 pb-1 text-left text-xs text-muted underline" disabled={busy} onClick={() => editCustomer(s)}>
-                {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
-              </button>
+              <div className="flex flex-wrap items-center gap-x-3 px-3 pb-1 text-xs">
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} onClick={() => editCustomer(s)}>
+                  {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
+                </button>
+                {s.chatUrl ? (
+                  <a className="flex min-h-9 items-center text-accent underline" href={s.chatUrl} target="_blank" rel="noreferrer">
+                    💬 Zum Patreon-Chat
+                  </a>
+                ) : s.chatMissing ? (
+                  <span className="text-amber-200">nicht bei Patreon gefunden</span>
+                ) : null}
+              </div>
               <div className="grid grid-cols-[1fr_1fr_1fr_auto] gap-2 px-3 pb-3">
                 <button type="button" className="btn btn-primary px-2" disabled={loadingSet || !s.count} onClick={() => openSet(s.name)}>
                   {finished ? "Ansehen" : s.kept ? "▶ Weiter" : "▶ Prüfen"}

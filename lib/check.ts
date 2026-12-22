@@ -13,6 +13,10 @@ export interface CheckSet {
   updatedAt: number;
   /** Für wen das Set ist („“ = nicht eingetragen) */
   customer: string;
+  /** Patreon-Chat dieses Kunden, falls er unter den Mitgliedern gefunden wurde */
+  chatUrl?: string | null;
+  /** Kunde eingetragen, aber bei Patreon nicht (eindeutig) gefunden */
+  chatMissing?: boolean;
 }
 
 export interface CheckItem {

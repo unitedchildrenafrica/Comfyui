@@ -373,7 +373,7 @@ export default function GalleryPage() {
   };
   // ---------- nach Check ✅ kopieren (aussortieren + herunterladen dort) – die Galerie bleibt, wie sie ist ----------
   /** Kunden-Frage beim Schicken nach Check. null = abgebrochen, "" = kein Kunde */
-  const askCustomer = (what: string) => window.prompt(`${what}\n\nWie heißt der Kunde?\n(leer lassen, wenn das Set für keinen Kunden ist)`, "");
+  const askCustomer = (what: string) => window.prompt(`${what}\n\nWie heißt der Kunde?\nName oder E-Mail genau wie bei Patreon – dann gibt es im Check den Knopf „Zum Patreon-Chat“.\n(leer lassen, wenn das Set für keinen Kunden ist)`, "");
   const toCheck = async (json: { folders?: string[]; files?: { filename: string; subfolder: string }[]; name?: string; customers?: Record<string, string>; customer?: string }) => {
     setBusy(true);
     setManageMsg(null);
