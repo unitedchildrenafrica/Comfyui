@@ -483,12 +483,12 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
           <>
             <Field label="GIF-Größe">
               <Segmented
-                value={s.gifSize}
+                value={s.gifSize === "full" ? "full" : "small"}
                 options={[
-                  { value: "video", label: s.hd ? "Wie das Video (1080p)" : "Wie das Video" },
                   { value: "small", label: "Klein (512 px)" },
+                  { value: "full", label: s.hd ? "Voll (1080p)" : "Voll (wie das Video)" },
                 ]}
-                onChange={(v) => set({ gifSize: v === "small" ? "small" : "video" })}
+                onChange={(v) => set({ gifSize: v === "full" ? "full" : "small" })}
               />
             </Field>
             {gif && (

@@ -121,8 +121,8 @@ export interface H3AnimateSettings {
   hd: boolean;
   /** Zusätzlich als GIF speichern */
   gif: boolean;
-  /** GIF-Größe: klein (längere Seite 512 px) oder wie das Video */
-  gifSize: "small" | "video";
+  /** GIF-Größe: klein (längere Seite 512 px, Standard) oder in voller Größe wie das Video */
+  gifSize: "small" | "full";
   seed: number | null;
   name: string;
 }
@@ -150,7 +150,7 @@ export function defaultH3AnimateSettings(): H3AnimateSettings {
     interpolation: false,
     hd: false,
     gif: true,
-    gifSize: "video",
+    gifSize: "small",
     seed: null,
     name: "",
   };
@@ -173,7 +173,7 @@ export function h3aOutSize(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeigh
 export function h3aGifSize(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeight" | "hd" | "gif" | "gifSize">): { width: number; height: number } | null {
   if (!s.gif) return null;
   const out = h3aOutSize(s);
-  return s.gifSize === "small" ? gifSize(out.width, out.height) : out;
+  return s.gifSize === "full" ? out : gifSize(out.width, out.height);
 }
 
 /**
@@ -285,7 +285,7 @@ export function toH3Settings(
     clipName: form.name || "clip",
     ...(form.shift ? { sigmaShift: { video: form.shiftVideo, audio: form.shiftAudio } } : {}),
     ...(form.hd && pod.hires ? { hires: pod.hires } : {}),
-    ...(gif ? { gif: form.gifSize === "small" ? gif : {} } : {}),
+    ...(gif ? { gif: form.gifSize === "full" ? {} : gif } : {}),
     animate: form,
   };
 }

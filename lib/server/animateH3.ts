@@ -171,7 +171,7 @@ function cleanSettings(s: H3AnimateSettings): H3AnimateSettings {
     interpolation: s.interpolation === true,
     hd: s.hd === true,
     gif: s.gif !== false,
-    gifSize: s.gifSize === "small" ? "small" : "video",
+    gifSize: s.gifSize === "full" ? "full" : "small",
     seed: s.seed === null || s.seed === undefined || !Number.isFinite(Number(s.seed)) ? null : Number(s.seed),
     name: safeH3AName(String(s.name ?? "")),
   };

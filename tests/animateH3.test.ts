@@ -182,7 +182,7 @@ describe("H3-I2V: GIF und 1080p", () => {
   });
 
   it("GIF wie das Video: zweite Ausgabe ohne Verkleinern, gleicher Ordner, 24 fps, vor RIFE", () => {
-    const wf = buildWorkflow({ settings: toH3Settings(form({ gif: true, gifSize: "video", interpolation: true }), pod), seed: 1 });
+    const wf = buildWorkflow({ settings: toH3Settings(form({ gif: true, gifSize: "full", interpolation: true }), pod), seed: 1 });
     expect(wf[GIF_SCALE_NODE]).toBeUndefined();
     expect(wf[GIF_NODE].class_type).toBe("VHS_VideoCombine");
     expect(wf[GIF_NODE].inputs).toMatchObject({ format: "image/gif", frame_rate: 24, images: ["1512:2671", 0], filename_prefix: "animieren/%year%-%month%-%day%/clip" });
@@ -197,10 +197,13 @@ describe("H3-I2V: GIF und 1080p", () => {
     expect(off[GIF_NODE]).toBeUndefined();
     expect(off[GIF_SCALE_NODE]).toBeUndefined();
     expect(h3aGifSize(form({ gif: false }))).toBeNull();
+    // Standard ist das kleine GIF; ein unbekannter (alter) Wert zählt ebenfalls als klein
+    expect(defaultH3AnimateSettings().gifSize).toBe("small");
+    expect(h3aGifSize(form({ gifSize: "video" as never }))).toEqual({ width: 396, height: 512 });
   });
 
   it("1080p: Hochskalier-Durchgang zwischen Sampler und Decode, GIF aus den HD-Bildern", () => {
-    const f = form({ hd: true, gif: true, gifSize: "video" });
+    const f = form({ hd: true, gif: true, gifSize: "full" });
     const settings = toH3Settings(f, { ...pod, hires: hiresFor(f) });
     // gerechnet wird weiter in der Grundgröße
     expect(settings).toMatchObject({ width: 768, height: 992 });
@@ -222,7 +225,7 @@ describe("H3-I2V: GIF und 1080p", () => {
   });
 
   it("schätzt die GIF-Größe: 1080p ist ein Vielfaches von „klein“", () => {
-    const big = h3aGifBytes(form({ hd: true, gif: true, gifSize: "video", seconds: 5 }));
+    const big = h3aGifBytes(form({ hd: true, gif: true, gifSize: "full", seconds: 5 }));
     const small = h3aGifBytes(form({ hd: true, gif: true, gifSize: "small", seconds: 5 }));
     expect(big).toBeGreaterThan(50e6);
     expect(small).toBeLessThan(15e6);
