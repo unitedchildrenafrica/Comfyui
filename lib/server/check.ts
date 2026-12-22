@@ -44,6 +44,14 @@ function serial<T>(set: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+/** Mehrere Sets zugleich sperren – immer in derselben Reihenfolge, damit sich zwei Aufrufe nicht gegenseitig blockieren */
+function serialAll<T>(sets: string[], fn: () => Promise<T>): Promise<T> {
+  const [first, ...rest] = [...new Set(sets)].sort();
+  return serial(first, () => (rest.length ? serialAll(rest, fn) : fn()));
+}
+
+const isDir = (dir: string) => fs.stat(dir).then((s) => s.isDirectory(), () => false);
+
 /** Stand eines Sets: was schon ✓ hat und für wen es ist */
 async function readState(dir: string): Promise<{ kept: Set<string>; customer: string }> {
   try {
@@ -307,6 +315,82 @@ export async function customerOf(set: string): Promise<string> {
   } catch {
     return "";
   }
+}
+
+/**
+ * Zwei Sets zusammenlegen: alles aus `from` wandert nach `into`, `from` gibt es danach nicht mehr
+ * („Set_1_bonus“ → „Set_1“). ✓ und Aussortiertes ziehen mit um. Gleicher Name mit anderem Inhalt
+ * bekommt einen freien Namen; liegt dieselbe Datei schon im Ziel, bleibt sie dort nur einmal.
+ * Kunde: der des Ziels – hat das Ziel keinen, der des verschobenen Sets.
+ */
+export async function mergeSets(from: string, into: string): Promise<{ moved: number; duplicates: number; customer: string }> {
+  const src = setDir(from);
+  const dest = setDir(into);
+  if (from === into) throw new CheckError("Ein Set lässt sich nicht mit sich selbst zusammenlegen");
+  return serialAll([from, into], async () => {
+    if (!(await isDir(src))) throw new CheckError(`Set „${from}“ gibt es nicht mehr`);
+    if (!(await isDir(dest))) throw new CheckError(`Set „${into}“ gibt es nicht mehr`);
+    const [a, b] = [await readState(src), await readState(dest)];
+    const kept = new Set(b.kept);
+    const have = (await mediaIn(dest)).map((f) => ({ ...f, abs: path.join(dest, f.name) }));
+    // Namen müssen über Set und Papierkorb hinweg eindeutig sein – sonst überschreibt „Rückgängig“ etwas
+    const taken = new Set([...have.map((f) => f.name), ...(await mediaIn(path.join(dest, TRASH))).map((f) => f.name)]);
+    let moved = 0;
+    let duplicates = 0;
+    for (const f of await mediaIn(src)) {
+      const abs = path.join(src, f.name);
+      const variants = nameVariants(f.name);
+      let twin: string | null = null;
+      for (const d of have) {
+        if (d.size === f.size && variants.test(d.name) && (await sameContent(abs, d.abs))) {
+          twin = d.name;
+          break;
+        }
+      }
+      if (twin) {
+        // dieselbe Datei liegt schon im Ziel: nicht doppelt – ein ✓ zählt aber
+        if (a.kept.has(f.name)) kept.add(twin);
+        await fs.unlink(abs);
+        duplicates++;
+        continue;
+      }
+      const name = freeName(f.name, taken);
+      await fs.rename(abs, path.join(dest, name));
+      taken.add(name);
+      if (a.kept.has(f.name)) kept.add(name);
+      moved++;
+    }
+    // Aussortiertes mitnehmen; der Zeitstempel bleibt, die 7 Tage laufen also weiter
+    const trashed = await mediaIn(path.join(src, TRASH));
+    if (trashed.length) await fs.mkdir(path.join(dest, TRASH), { recursive: true });
+    for (const f of trashed) {
+      const name = freeName(f.name, taken);
+      await fs.rename(path.join(src, TRASH, f.name), path.join(dest, TRASH, name));
+      taken.add(name);
+    }
+    const customer = b.customer || a.customer;
+    await writeState(dest, { kept, customer });
+    await fs.rm(src, { recursive: true, force: true });
+    // Ziel als „zuletzt geändert“ nach oben holen
+    const now = new Date();
+    await fs.utimes(dest, now, now).catch(() => {});
+    return { moved, duplicates, customer };
+  });
+}
+
+/** Set umbenennen. Gibt den Namen zurück, wie er gespeichert wurde („Max Set“ → „Max_Set“). */
+export async function renameSet(set: string, raw: unknown): Promise<string> {
+  const src = setDir(set);
+  const name = cleanSetName(typeof raw === "string" ? raw : "");
+  if (!name) throw new CheckError("Name fehlt – erlaubt sind Buchstaben, Ziffern, - _ und .");
+  if (name === set) return name;
+  const dest = setDir(name);
+  return serialAll([set, name], async () => {
+    if (!(await isDir(src))) throw new CheckError(`Set „${set}“ gibt es nicht mehr`);
+    if (await fs.stat(dest).then(() => true, () => false)) throw new CheckError(`Ein Set „${name}“ gibt es schon – zum Zusammenführen „In anderes Set“ benutzen`);
+    await fs.rename(src, dest);
+    return name;
+  });
 }
 
 /** Nochmal prüfen: alle ✓ aufheben (Papierkorb bleibt) */

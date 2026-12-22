@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { CheckMergeDialog } from "@/components/CheckMerge";
 import { MegaDialog, MegaUploads } from "@/components/Mega";
 import { ErrorBox } from "@/components/ui";
 import { type CheckItem, type CheckSet, nextOpen } from "@/lib/check";
@@ -58,12 +59,13 @@ export default function CheckPage() {
     return () => clearInterval(t);
   }, [uploading, loadUploads]);
 
-  const act = async (json: Record<string, unknown>, done?: string) => {
+  const act = async <T,>(json: Record<string, unknown>, done?: string | ((r: T) => string)) => {
     setBusy(true);
     setMsg(null);
+    setError(null);
     try {
-      await api("/api/check", { method: "POST", json });
-      if (done) setMsg(done);
+      const r = await api<T>("/api/check", { method: "POST", json });
+      if (done) setMsg(typeof done === "string" ? done : done(r));
       await load();
     } catch (err) {
       setError((err as Error).message);
@@ -77,6 +79,27 @@ export default function CheckPage() {
   const editCustomer = (s: CheckSet) => {
     const v = window.prompt(`Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\n(leer lassen = kein Kunde eingetragen)`, s.customer);
     if (v !== null) act({ action: "customer", set: s.name, customer: v });
+  };
+
+  /** Set umbenennen – der Server räumt den Namen auf (Leerzeichen → _) und sagt, wie es jetzt heißt */
+  const renameSet = (s: CheckSet) => {
+    const v = window.prompt(`Neuer Name für „${s.name}“?\n\nErlaubt sind Buchstaben, Ziffern, - _ und . (aus Leerzeichen wird _).`, s.name);
+    if (v === null || v.trim() === s.name) return;
+    act<{ name: string }>({ action: "rename", set: s.name, name: v }, (r) => `„${s.name}“ heißt jetzt „${r.name}“`).then(loadUploads);
+  };
+
+  // ---------- Zwei Sets zusammenlegen („Set_1_bonus“ → „Set_1“) ----------
+  const [mergeFrom, setMergeFrom] = useState<CheckSet | null>(null);
+  const mergeInto = (into: CheckSet) => {
+    const from = mergeFrom;
+    if (!from) return;
+    const customers = from.customer && into.customer && from.customer !== into.customer ? `\n\nKunde bleibt „${into.customer}“ (bei „${from.name}“ stand „${from.customer}“).` : "";
+    if (!window.confirm(`${files(from.count)} aus „${from.name}“ nach „${into.name}“ verschieben?\n\n„${from.name}“ gibt es danach nicht mehr – es bleibt nur „${into.name}“.${customers}`)) return;
+    setMergeFrom(null);
+    act<{ moved: number; duplicates: number }>(
+      { action: "merge", set: from.name, into: into.name },
+      (r) => `${files(r.moved)} aus „${from.name}“ ${r.moved === 1 ? "liegt" : "liegen"} jetzt in „${into.name}“${r.duplicates ? ` · ${r.duplicates} ${r.duplicates === 1 ? "war" : "waren"} dort schon vorhanden` : ""}.`,
+    ).then(loadUploads);
   };
 
   // ---------- Prüfen ----------
@@ -444,6 +467,14 @@ export default function CheckPage() {
                 <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} onClick={() => editCustomer(s)}>
                   {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
                 </button>
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} umbenennen`} onClick={() => renameSet(s)}>
+                  ✎ Umbenennen
+                </button>
+                {(sets?.length ?? 0) > 1 && (
+                  <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} in ein anderes Set legen`} onClick={() => setMergeFrom(s)}>
+                    ↪ In anderes Set
+                  </button>
+                )}
                 {s.chatUrl ? (
                   <a className="flex min-h-9 items-center text-accent underline" href={s.chatUrl} target="_blank" rel="noreferrer">
                     💬 Zum Patreon-Chat
@@ -499,6 +530,9 @@ export default function CheckPage() {
         })}
       </ul>
       {megaDialog}
+      {mergeFrom && sets && (
+        <CheckMergeDialog from={mergeFrom} sets={sets} busy={busy} thumb={(s) => (s.cover ? fileUrl(s.name, s.cover, { thumb: "1" }) : null)} onPick={mergeInto} onClose={() => setMergeFrom(null)} />
+      )}
     </main>
   );
 }

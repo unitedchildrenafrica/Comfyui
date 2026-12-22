@@ -94,6 +94,18 @@ export async function flushMegaUploads() {
   await save();
 }
 
+/** Ein Set im Check heißt jetzt anders (umbenannt oder in ein anderes gelegt): Uploads daraus zeigen auf das neue */
+export async function retargetUploads(from: string, to: string) {
+  let changed = false;
+  for (const u of await list()) {
+    if (u.set === from) {
+      u.set = to;
+      changed = true;
+    }
+  }
+  if (changed) saveSoon();
+}
+
 /** Nur für Tests: Zustand vergessen, beim nächsten Zugriff neu von der Platte lesen */
 export function resetMegaUploads() {
   if (st.saveTimer) clearTimeout(st.saveTimer);

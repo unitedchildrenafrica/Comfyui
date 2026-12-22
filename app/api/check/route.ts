@@ -1,6 +1,8 @@
 import type { NextRequest } from "next/server";
-import { CheckError, copyToCheck, deleteSet, dropItem, keepItem, listItems, listSets, purgeTrash, resetSet, setCustomer, undoItem } from "@/lib/server/check";
+import { megaActive } from "@/lib/mega";
+import { CheckError, copyToCheck, deleteSet, dropItem, keepItem, listItems, listSets, mergeSets, purgeTrash, renameSet, resetSet, setCustomer, undoItem } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
+import { listUploads, retargetUploads } from "@/lib/server/megaUploads";
 import type { FileRef } from "@/lib/server/outputs";
 import { patreonChats } from "@/lib/server/patreonChat";
 import { outputDirAvailable } from "@/lib/server/zip";
@@ -29,10 +31,18 @@ export async function GET(req: NextRequest) {
  * POST { action: "customer", set, customer }                                                    – Kundenname eintragen/ändern
  * POST { action: "keep" | "drop" | "undo", set, file }                                          – ✓ / ✗ / Rückgängig
  * POST { action: "reset" | "purge" | "delete-set", set }
+ * POST { action: "rename", set, name }                                                          – Set umbenennen → { name }
+ * POST { action: "merge", set, into }                                                           – Set in ein anderes legen
  */
+/** Ein laufender Mega-Upload liest die Dateien des Sets – so lange bleibt es, wo es ist */
+async function uploading(set: string): Promise<Response | null> {
+  if (!(await listUploads()).some((u) => megaActive(u) && u.set === set)) return null;
+  return badRequest(`„${set}“ wird gerade zu Mega hochgeladen – bitte warten, bis der Upload fertig ist`);
+}
+
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json()) as { action?: string; set?: string; file?: string; folders?: unknown; files?: FileRef[]; name?: string; customers?: unknown; customer?: unknown };
+    const b = (await req.json()) as { action?: string; set?: string; file?: string; folders?: unknown; files?: FileRef[]; name?: string; customers?: unknown; customer?: unknown; into?: unknown };
     const set = String(b.set ?? "");
     const file = String(b.file ?? "");
     switch (b.action) {
@@ -68,6 +78,21 @@ export async function POST(req: NextRequest) {
       case "delete-set":
         await deleteSet(set);
         return Response.json({ ok: true });
+      case "rename": {
+        const blocked = await uploading(set);
+        if (blocked) return blocked;
+        const name = await renameSet(set, b.name);
+        await retargetUploads(set, name);
+        return Response.json({ ok: true, name });
+      }
+      case "merge": {
+        const into = String(b.into ?? "");
+        const blocked = await uploading(set);
+        if (blocked) return blocked;
+        const r = await mergeSets(set, into);
+        await retargetUploads(set, into);
+        return Response.json({ ok: true, into, ...r });
+      }
       default:
         return badRequest("Unbekannte Aktion");
     }
