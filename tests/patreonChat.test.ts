@@ -99,11 +99,14 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** Reihenfolge der Sets hängt vom Dateisystem ab – für den Vergleich nach Namen sortieren */
+const byName = (sets: any[]) => sets.map((s) => [s.name, s.chatUrl, s.chatMissing]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+
 describe("Chat-Adresse in der App", () => {
   it("ohne Patreon-Daten: kein Knopf und auch kein „nicht gefunden“", async () => {
     const check = await import("@/app/api/check/route");
     const { sets } = await getJson(check, "http://x/api/check");
-    expect(sets.map((s: any) => [s.name, s.chatUrl, s.chatMissing])).toEqual([
+    expect(byName(sets)).toEqual([
       ["ahri", null, false],
       ["peach", null, false],
       ["zelda", null, false],
@@ -116,7 +119,7 @@ describe("Chat-Adresse in der App", () => {
     forgetPatreonChats();
     const check = await import("@/app/api/check/route");
     const { sets } = await getJson(check, "http://x/api/check");
-    expect(sets.map((s: any) => [s.name, s.chatUrl, s.chatMissing])).toEqual([
+    expect(byName(sets)).toEqual([
       ["ahri", "https://www.patreon.com/messages/555-1001?mode=campaign&tab=direct-messages", false],
       ["peach", null, true],
       ["zelda", null, false],
@@ -131,14 +134,14 @@ describe("Chat-Adresse in der App", () => {
       const r = await post(mega, "http://x/api/mega", { action: "upload", set, name: set, targetId: "", targetPath: "Cloud" });
       expect(r.upload?.name, JSON.stringify(r)).toBe(set);
     }
-    const byName = async () => Object.fromEntries((await getJson(mega, "http://x/api/mega")).uploads.map((u: any) => [u.name, u]));
-    let u = await byName();
+    const uploads = async () => Object.fromEntries((await getJson(mega, "http://x/api/mega")).uploads.map((u: any) => [u.name, u]));
+    let u = await uploads();
     expect([u.ahri.customer, u.ahri.chatUrl, u.ahri.chatMissing]).toEqual(["max@example.com", "https://www.patreon.com/messages/555-1001?mode=campaign&tab=direct-messages", false]);
     expect([u.peach.customer, u.peach.chatUrl, u.peach.chatMissing]).toEqual(["Unbekannt", null, true]);
 
     // Tippfehler im Check korrigiert → der schon fertige Upload zeigt den richtigen Kunden und Chat
     await post(check, "http://x/api/check", { action: "customer", set: "peach", customer: "joe92" });
-    u = await byName();
+    u = await uploads();
     expect([u.peach.customer, u.peach.chatUrl, u.peach.chatMissing]).toEqual(["joe92", "https://www.patreon.com/messages/555-1002?mode=campaign&tab=direct-messages", false]);
     // was gespeichert ist, enthält keine Chat-Adressen (die werden bei jeder Anzeige frisch bestimmt)
     const { readFileSync } = await import("node:fs");
