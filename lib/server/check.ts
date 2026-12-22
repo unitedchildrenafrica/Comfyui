@@ -52,21 +52,21 @@ function serialAll<T>(sets: string[], fn: () => Promise<T>): Promise<T> {
 
 const isDir = (dir: string) => fs.stat(dir).then((s) => s.isDirectory(), () => false);
 
-/** Stand eines Sets: was schon ✓ hat und für wen es ist */
-async function readState(dir: string): Promise<{ kept: Set<string>; customer: string }> {
+/** Stand eines Sets: was schon ✓ hat, für wen es ist und ob es unter „Own“ liegt */
+async function readState(dir: string): Promise<{ kept: Set<string>; customer: string; own: boolean }> {
   try {
-    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown; customer?: unknown };
-    return { kept: new Set(Array.isArray(s.kept) ? s.kept.map(String) : []), customer: cleanCustomer(s.customer) };
+    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown; customer?: unknown; own?: unknown };
+    return { kept: new Set(Array.isArray(s.kept) ? s.kept.map(String) : []), customer: cleanCustomer(s.customer), own: s.own === true };
   } catch {
-    return { kept: new Set(), customer: "" };
+    return { kept: new Set(), customer: "", own: false };
   }
 }
 
 /** Nur das Genannte ändern – der Rest des Stands bleibt */
-async function writeState(dir: string, patch: { kept?: Set<string>; customer?: string }) {
+async function writeState(dir: string, patch: { kept?: Set<string>; customer?: string; own?: boolean }) {
   const s = { ...(await readState(dir)), ...patch };
   const tmp = path.join(dir, `${STATE}.${process.pid}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify({ kept: [...s.kept], ...(s.customer ? { customer: s.customer } : {}) }));
+  await fs.writeFile(tmp, JSON.stringify({ kept: [...s.kept], ...(s.customer ? { customer: s.customer } : {}), ...(s.own ? { own: true } : {}) }));
   await fs.rename(tmp, path.join(dir, STATE));
 }
 
@@ -109,10 +109,11 @@ export async function listSets(): Promise<CheckSet[]> {
     const dir = path.join(checkRoot(), e.name);
     await purgeOldTrash(dir);
     const files = await mediaIn(dir);
-    const { kept, customer } = await readState(dir);
+    const { kept, customer, own } = await readState(dir);
     const st = await fs.stat(dir);
     out.push({
       customer,
+      own,
       name: e.name,
       count: files.length,
       bytes: files.reduce((s, f) => s + f.size, 0),
@@ -315,6 +316,16 @@ export async function customerOf(set: string): Promise<string> {
   } catch {
     return "";
   }
+}
+
+/** Set nach „Own“ legen (darum kümmert sich der Besitzer selbst) oder von dort zurück nach Customs/General */
+export function setOwn(set: string, own: boolean): Promise<boolean> {
+  return serial(set, async () => {
+    const dir = setDir(set);
+    if (!(await isDir(dir))) throw new CheckError("Set gibt es nicht mehr");
+    await writeState(dir, { own });
+    return own;
+  });
 }
 
 /**

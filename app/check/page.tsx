@@ -74,7 +74,7 @@ export default function CheckPage() {
     }
   };
 
-  // ---------- Zwei Ordner: Customs (Sets mit Kunde) und General (ohne Kunde) ----------
+  // ---------- Drei Ordner: Customs (Sets mit Kunde), General (ohne Kunde), Own (von Hand dorthin gelegt) ----------
   const [folder, setFolder] = useState<CheckFolder>("customs");
   const [folderChosen, setFolderChosen] = useState(false);
   const openFolder = (f: CheckFolder) => {
@@ -84,7 +84,7 @@ export default function CheckPage() {
   };
   useEffect(() => {
     const f = loadLocal<{ f: CheckFolder | null }>("pf.check.folder", { f: null }).f;
-    if (f === "customs" || f === "general") {
+    if (CHECK_FOLDERS.some((x) => x.id === f) && f) {
       setFolder(f);
       setFolderChosen(true);
     }
@@ -92,7 +92,8 @@ export default function CheckPage() {
   // noch nie einen Ordner gewählt: den zeigen, in dem etwas liegt
   useEffect(() => {
     if (folderChosen || !sets?.length) return;
-    if (!sets.some((s) => checkFolder(s) === "customs")) setFolder("general");
+    const first = CHECK_FOLDERS.find((f) => sets.some((s) => checkFolder(s) === f.id));
+    if (first) setFolder(first.id);
   }, [sets, folderChosen]);
   const folderLabel = (f: CheckFolder) => CHECK_FOLDERS.find((x) => x.id === f)?.label ?? f;
   const shownSets = sets?.filter((s) => checkFolder(s) === folder);
@@ -101,15 +102,17 @@ export default function CheckPage() {
   const customerOf = (set: string | null) => sets?.find((s) => s.name === set)?.customer ?? "";
   const editCustomer = (s: CheckSet) => {
     const v = window.prompt(
-      `Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\nMit Kunde liegt das Set unter Customs, ohne (leer lassen) unter General.`,
+      `Wie heißt der Kunde für „${s.name}“?\nName oder E-Mail genau wie bei Patreon – dann gibt es den Knopf „Zum Patreon-Chat“.\n\nMit Kunde liegt das Set unter Customs, ohne (leer lassen) unter General${s.own ? " – dieses hier bleibt aber unter Own, bis du es zurücklegst" : ""}.`,
       s.customer,
     );
     if (v === null) return;
     act<{ customer: string }>({ action: "customer", set: s.name, customer: v }, (r) => {
-      const now = checkFolder({ customer: r.customer });
+      const now = checkFolder({ customer: r.customer, own: s.own });
       return now === checkFolder(s) ? "" : `„${s.name}“ liegt jetzt unter ${folderLabel(now)}.`;
     });
   };
+  /** Nach „Own“ legen (darum kümmere ich mich selbst) – oder von dort zurück nach Customs/General */
+  const toggleOwn = (s: CheckSet) => act({ action: "own", set: s.name, own: !s.own }, `„${s.name}“ liegt jetzt unter ${folderLabel(checkFolder({ customer: s.customer, own: !s.own }))}.`);
 
   /** Set umbenennen – der Server räumt den Namen auf (Leerzeichen → _) und sagt, wie es jetzt heißt */
   const renameSet = (s: CheckSet) => {
@@ -461,7 +464,7 @@ export default function CheckPage() {
         </div>
       )}
       {!!sets?.length && (
-        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Ordner">
+        <div className="grid grid-cols-3 gap-2" role="group" aria-label="Ordner">
           {CHECK_FOLDERS.map((f) => {
             const n = sets.filter((s) => checkFolder(s) === f.id).length;
             const active = folder === f.id;
@@ -470,14 +473,14 @@ export default function CheckPage() {
                 key={f.id}
                 type="button"
                 aria-pressed={active}
-                className={`flex min-h-14 items-center gap-2 rounded-2xl border px-3 text-left ${active ? "border-accent bg-accent/15 text-text" : "border-line bg-card text-soft"}`}
+                className={`flex min-h-14 items-center gap-1.5 rounded-2xl border px-2.5 text-left ${active ? "border-accent bg-accent/15 text-text" : "border-line bg-card text-soft"}`}
                 onClick={() => openFolder(f.id)}
               >
-                <span className="text-xl" aria-hidden>
+                <span className="hidden text-xl sm:inline" aria-hidden>
                   {active ? "📂" : "📁"}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-medium">{f.label}</span>
-                <span className={`rounded-full px-2 py-0.5 text-xs ${active ? "bg-accent text-white" : "bg-line text-soft"}`}>{n}</span>
+                <span className="min-w-0 flex-1 truncate text-sm font-medium sm:text-base">{f.label}</span>
+                <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${active ? "bg-accent text-white" : "bg-line text-soft"}`}>{n}</span>
               </button>
             );
           })}
@@ -487,7 +490,9 @@ export default function CheckPage() {
         <p className="card p-4 text-sm text-muted">
           {folder === "customs"
             ? "Keine Customs. Ein Set landet hier, sobald ein Kunde eingetragen ist – beim Schicken aus der Galerie oder unter General mit „👤 Kunde eintragen“."
-            : "Nichts unter General. Hier liegen die Sets ohne Kunde."}
+            : folder === "general"
+              ? "Nichts unter General. Hier liegen die Sets ohne Kunde."
+              : "Nichts unter Own. Hierhin legst du Sets, um die du dich selbst kümmern musst: an der Set-Karte auf „📌 Nach Own“ tippen."}
         </p>
       )}
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -535,6 +540,9 @@ export default function CheckPage() {
                     ↪ In anderes Set
                   </button>
                 )}
+                <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={s.own ? `Set ${s.name} aus Own zurücklegen` : `Set ${s.name} nach Own verschieben`} onClick={() => toggleOwn(s)}>
+                  {s.own ? `↩ Zurück nach ${folderLabel(checkFolder({ customer: s.customer }))}` : "📌 Nach Own"}
+                </button>
                 {s.chatUrl ? (
                   <a className="flex min-h-9 items-center text-accent underline" href={s.chatUrl} target="_blank" rel="noreferrer">
                     💬 Zum Patreon-Chat

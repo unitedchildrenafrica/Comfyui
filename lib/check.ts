@@ -13,6 +13,8 @@ export interface CheckSet {
   updatedAt: number;
   /** Für wen das Set ist („“ = nicht eingetragen) */
   customer: string;
+  /** Von Hand nach „Own“ gelegt: darum kümmert sich der Besitzer selbst */
+  own?: boolean;
   /** Patreon-Chat dieses Kunden, falls er unter den Mitgliedern gefunden wurde */
   chatUrl?: string | null;
   /** Kunde eingetragen, aber bei Patreon nicht (eindeutig) gefunden */
@@ -35,13 +37,17 @@ export function checkKind(name: string): "image" | "video" | null {
   return null;
 }
 
-/** Die zwei Ordner im Check-Tab: Sets mit Kunde sind Customs, alle anderen General */
-export type CheckFolder = "customs" | "general";
+/**
+ * Die drei Ordner im Check-Tab: Sets mit Kunde sind Customs, alle anderen General – außer denen,
+ * die von Hand nach Own gelegt wurden (darum kümmert sich der Besitzer selbst).
+ */
+export type CheckFolder = "customs" | "general" | "own";
 export const CHECK_FOLDERS: readonly { id: CheckFolder; label: string }[] = [
   { id: "customs", label: "Customs" },
   { id: "general", label: "General" },
+  { id: "own", label: "Own" },
 ];
-export const checkFolder = (set: { customer: string }): CheckFolder => (set.customer.trim() ? "customs" : "general");
+export const checkFolder = (set: { customer: string; own?: boolean }): CheckFolder => (set.own ? "own" : set.customer.trim() ? "customs" : "general");
 
 /** Set-Name: Buchstaben, Ziffern, - _ . (wie Galerie-Ordner), nicht mit Punkt beginnend, höchstens 80 Zeichen */
 export function cleanSetName(raw: string): string | null {

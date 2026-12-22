@@ -37,6 +37,11 @@ describe("Ordner im Check", () => {
     expect(checkFolder({ customer: "" })).toBe("general");
     expect(checkFolder({ customer: "   " })).toBe("general");
   });
+  it("von Hand nach Own gelegt = Own, egal ob mit oder ohne Kunde", () => {
+    expect(checkFolder({ customer: "Max Mustermann", own: true })).toBe("own");
+    expect(checkFolder({ customer: "", own: true })).toBe("own");
+    expect(checkFolder({ customer: "Max Mustermann", own: false })).toBe("customs");
+  });
 });
 
 describe("cleanCustomer", () => {

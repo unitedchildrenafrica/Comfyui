@@ -121,6 +121,37 @@ describe("Sets zusammenlegen", () => {
   });
 });
 
+describe("Ordner „Own“", () => {
+  const ownOf = async (name: string) => (await setInfo(name))?.own;
+  it("Set nach Own legen und zurück – bleibt bei Kunde ändern, ✓, Umbenennen und Zusammenlegen erhalten", async () => {
+    make("meins", { "a.png": "A", "b.png": "B" }, { customer: "Max" });
+    make("bonus", { "c.png": "C" });
+    expect(await ownOf("meins")).toBe(false);
+    expect(await post({ action: "own", set: "meins", own: true })).toMatchObject({ status: 200, body: { ok: true, own: true } });
+    expect(await ownOf("meins")).toBe(true);
+    expect(await ownOf("bonus")).toBe(false);
+
+    await post({ action: "customer", set: "meins", customer: "Maxine" });
+    await post({ action: "keep", set: "meins", file: "a.png" });
+    expect(await setInfo("meins")).toMatchObject({ own: true, customer: "Maxine", kept: 1 });
+    await post({ action: "merge", set: "bonus", into: "meins" });
+    await post({ action: "rename", set: "meins", name: "meins2" });
+    expect(await setInfo("meins2")).toMatchObject({ own: true, customer: "Maxine", kept: 1, count: 3 });
+
+    expect((await post({ action: "own", set: "meins2", own: false })).body.own).toBe(false);
+    expect(await setInfo("meins2")).toMatchObject({ own: false, customer: "Maxine", kept: 1 });
+    expect(JSON.parse(readFileSync(inSet("meins2", ".state.json"), "utf8")).own).toBeUndefined();
+  });
+  it("ein Own-Set in ein normales gelegt: das Ziel bleibt, wo es ist; unbekanntes Set → Fehler", async () => {
+    make("ziel", { "a.png": "A" });
+    make("eigenes", { "b.png": "B" });
+    await post({ action: "own", set: "eigenes", own: true });
+    await post({ action: "merge", set: "eigenes", into: "ziel" });
+    expect(await ownOf("ziel")).toBe(false);
+    expect((await post({ action: "own", set: "weg", own: true })).status).toBe(400);
+  });
+});
+
 describe("Set umbenennen", () => {
   it("neuer Name, alles andere bleibt (Dateien, ✓, Kunde, Aussortiertes)", async () => {
     make("wai_2026-12-09", { "a.png": "A", "b.png": "B" }, { kept: ["a.png"], customer: "Max", trash: { "x.png": "X" } });
