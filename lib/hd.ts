@@ -66,6 +66,7 @@ export function hdPlan(ids: string[], jobs: Record<string, JobRecord | undefined
     if (job.hd) return { ...base, skip: "ist schon eine HD-Fassung" };
     const s = job.settings as H3Settings;
     if (s.still || job.kind !== "video") return { ...base, skip: "Standbild, kein Video" };
+    if (s.hires) return { ...base, skip: "wurde schon beim Erstellen hochskaliert" };
     const from = { width: s.width, height: s.height };
     const to = hdSize(s.width, s.height, shortSide);
     if (to.width * to.height <= from.width * from.height) return { ...base, from, skip: `ist schon ${from.width}×${from.height}` };

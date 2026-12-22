@@ -19,6 +19,9 @@ export const HIRES_NODE = "9700";
 /** Node-ID des Sigma-Shifts (nur wenn settings.sigmaShift gesetzt ist) */
 export const SHIFT_NODE = "9620";
 export const SHIFT_CLASS = "MiniMaxH3SigmaShift";
+/** Node-IDs für das zusätzliche GIF (nur wenn settings.gif gesetzt ist) */
+export const GIF_SCALE_NODE = "9630";
+export const GIF_NODE = "9631";
 export const H3_MAX_LORAS = 10;
 export const H3_MAX_IMAGES = 9;
 export const H3_MAX_AUDIO = 3;
@@ -73,7 +76,9 @@ export function h3StillSize(s: Pick<H3Settings, "width" | "height" | "stillWidth
   return { width: s.stillWidth ?? s.width, height: s.stillHeight ?? s.height };
 }
 
-export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInput): ApiWorkflow {
+export function buildWorkflow({ settings: input, seed, folder, hires: hiresIn }: H3JobInput): ApiWorkflow {
+  // HD-Durchgang: vom Aufrufer („In HD neu erstellen“) oder aus den Einstellungen („Bild animieren“ in 1080p)
+  const hires = hiresIn ?? (input.still ? undefined : input.hires);
   const s = input.still ? { ...input, ...h3StillSize(input), duration: H3_STILL_SECONDS } : input;
   const wf = clone(template) as unknown as ApiWorkflow;
   const prompt = h3PromptText(s);
@@ -200,6 +205,27 @@ export function buildWorkflow({ settings: input, seed, folder, hires }: H3JobInp
   // „Bild animieren“ (H3) legt seine Clips neben die Wan-Animationen
   const out = folder || (s.animate ? "animieren" : "");
   if (clip || out) node(wf, "2568").inputs.filename_prefix = `${out || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
+  if (s.gif) {
+    // GIF wie bei Wan über VideoHelperSuite. Quelle sind die Bilder vor RIFE (ein GIF mit 48 fps spielen
+    // Browser nicht sauber ab). VHS löst nur %year%/%month%/%day% auf – ergibt denselben Datumsordner.
+    let frames: [string, number] = ["1512:2671", 0];
+    if (s.gif.width && s.gif.height) {
+      wf[GIF_SCALE_NODE] = { class_type: "ImageScale", inputs: { upscale_method: "lanczos", width: s.gif.width, height: s.gif.height, crop: "disabled", image: frames } };
+      frames = [GIF_SCALE_NODE, 0];
+    }
+    wf[GIF_NODE] = {
+      class_type: "VHS_VideoCombine",
+      inputs: {
+        frame_rate: s.frameRate,
+        loop_count: 0,
+        filename_prefix: `${out || "video"}/%year%-%month%-%day%/${clip || "clip"}`,
+        format: "image/gif",
+        pingpong: false,
+        save_output: true,
+        images: frames,
+      },
+    };
+  }
   // „Auto“ wählt bei DaSiWa zuerst AV1 – das importiert die iPhone-Fotos-App nicht.
   // Deshalb standardmäßig H.264 8-bit mit AAC in MP4 (Werte aus _CODEC_OPTIONS usw.).
   if (s.videoCodec !== "Auto") {

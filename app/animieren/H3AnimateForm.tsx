@@ -4,7 +4,7 @@ import Link from "next/link";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
-import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, ProgressBar, Section, Select, Slider, Toggle, WarnBox } from "@/components/ui";
+import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, ProgressBar, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
 import {
   type H3AnimateLora,
   type H3AnimateSettings,
@@ -19,9 +19,13 @@ import {
   applyH3APreset,
   defaultH3AnimateSettings,
   h3aPrompt,
+  h3aGifBytes,
+  h3aGifSize,
+  h3aOutSize,
   h3aSize,
 } from "@/lib/animateH3";
 import { api, ApiError, loadLocal, saveLocal, viewUrl } from "@/lib/client";
+import { MODEL_TYPES, type ModelType } from "@/lib/modelLinks";
 import { baseName } from "@/lib/notes";
 import type { H3Settings, JobRecord } from "@/lib/types";
 import type { AnimateH3Status } from "@/lib/server/animateH3";
@@ -250,6 +254,10 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
   };
 
   const size = s.image ? h3aSize(s.imageWidth, s.imageHeight) : null;
+  const outSize = s.image ? h3aOutSize(s) : null;
+  const gif = s.image ? h3aGifSize(s) : null;
+  const gifBytes = s.image ? h3aGifBytes(s) : 0;
+  const hdModelMissing = missing.some((f) => f.kind === "extra");
   // Das Standard-UNet zählt nicht als Hindernis, wenn ein anderes H3-Modell gewählt ist
   const blockingModels = missing.filter((f) => f.kind === "model" && !(f.type === "unet" && s.model && status?.unets.includes(s.model)));
   const blocked = !!status && (status.problems.length > 0 || blockingModels.length > 0);
@@ -295,7 +303,7 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
               <ul className="list-disc space-y-0.5 pl-5 text-xs">
                 {missing.map((f) => (
                   <li key={f.filename} className="break-all">
-                    {f.filename} · {gb(f.sizeBytes)} → {f.type === "lora" ? "loras" : f.type === "unet" ? "diffusion_models" : f.type === "vae" ? "vae" : "text_encoders"}
+                    {f.filename} · {gb(f.sizeBytes)} → {MODEL_TYPES[f.type as ModelType]?.folder ?? f.type}
                     {f.subfolder ? `/${f.subfolder}` : ""}
                   </li>
                 ))}
@@ -439,9 +447,58 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
         <Field label="Dauer" right={`${s.seconds} s`}>
           <Slider value={s.seconds} min={H3A_MIN_SECONDS} max={H3A_MAX_SECONDS} onChange={(v) => set({ seconds: v })} />
         </Field>
+        <Field
+          label="Auflösung"
+          hint={
+            status && !status.hdNode
+              ? "1080p braucht die Hochskalier-Node von DaSiWa – sie fehlt auf dem Pod (dort setup.sh noch einmal laufen lassen)."
+              : hdModelMissing
+                ? "Für 1080p fehlt der Latent-Upscaler (0.4 GB) – oben über „Modelle laden“ holen."
+                : "1080p: der Clip wird wie bisher in 768 gerechnet und im selben Job hochskaliert und nachgeschärft (wie „In HD neu erstellen“). Dauert länger und braucht mehr VRAM."
+          }
+        >
+          <Segmented
+            value={s.hd ? "hd" : "base"}
+            options={[
+              { value: "base", label: "768 (Standard)" },
+              { value: "hd", label: "1080p" },
+            ]}
+            onChange={(v) => set({ hd: v === "hd" })}
+          />
+        </Field>
         <p className="text-sm text-muted" data-testid="h3-size">
-          {size ? `Video ${size.width}×${size.height} (kurze Seite 768, Seitenverhältnis wie das Bild), ${H3A_FPS} fps` : "Auflösung richtet sich nach dem Startbild (kurze Seite 768)."}
+          {size && outSize
+            ? s.hd
+              ? `Video ${outSize.width}×${outSize.height} (gerechnet in ${size.width}×${size.height}, dann hochskaliert), ${H3A_FPS} fps`
+              : `Video ${size.width}×${size.height} (kurze Seite 768, Seitenverhältnis wie das Bild), ${H3A_FPS} fps`
+            : "Auflösung richtet sich nach dem Startbild (kurze Seite 768)."}
         </p>
+        <Toggle
+          checked={s.gif}
+          onChange={(v) => set({ gif: v })}
+          label="Zusätzlich als GIF"
+          hint={status && !status.gifNode ? "VideoHelperSuite fehlt auf dem Pod – ausschalten oder dort setup.sh noch einmal laufen lassen." : "Das GIF liegt neben dem MP4 in der Galerie (ohne Ton, 24 fps)."}
+        />
+        {s.gif && (
+          <>
+            <Field label="GIF-Größe">
+              <Segmented
+                value={s.gifSize}
+                options={[
+                  { value: "video", label: s.hd ? "Wie das Video (1080p)" : "Wie das Video" },
+                  { value: "small", label: "Klein (512 px)" },
+                ]}
+                onChange={(v) => set({ gifSize: v === "small" ? "small" : "video" })}
+              />
+            </Field>
+            {gif && (
+              <p className={`text-sm ${gifBytes > 100e6 ? "text-amber-400" : "text-muted"}`} data-testid="h3-gif">
+                GIF {gif.width}×{gif.height}, grob geschätzt {gifBytes >= 1e9 ? gb(gifBytes) : `${Math.round(gifBytes / 1e6)} MB`}
+                {gifBytes > 100e6 ? " – sehr groß: GIF speichert fast jedes Bild einzeln. Kürzere Dauer oder „Klein“ spart am meisten." : "."}
+              </p>
+            )}
+          </>
+        )}
         {status && status.unets.length > 0 && (
           <Field label="Modell" hint="Standard: 10Eros-Max beta7 (8-Step-Turbo, Turbo-LoRA nicht nötig).">
             <Select value={s.model} options={[{ value: "", label: "Standard (10Eros-Max beta7)" }, ...status.unets.map((u) => ({ value: u, label: baseName(u) }))]} onChange={(v) => set({ model: v })} />

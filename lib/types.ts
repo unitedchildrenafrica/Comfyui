@@ -168,6 +168,13 @@ export interface H3Settings {
    * Fehlt = die Node kommt nicht in den Workflow (bisheriges Verhalten).
    */
   sigmaShift?: { video: number; audio: number };
+  /**
+   * Zweiter Durchgang im selben Job: Latent hochskalieren und nachschärfen (wie „In HD neu erstellen“,
+   * Weg „upscale“) – z. B. „Bild animieren“ in 1080p.
+   */
+  hires?: { scale: number; upscaleModel: string; denoise: number };
+  /** Zusätzlich ein GIF speichern (VideoHelperSuite). Mit Größe wird es dafür verkleinert, ohne = wie das Video */
+  gif?: { width?: number; height?: number };
   /** „Bild animieren“ mit MiniMax H3 (I2VA): Formularstand für „Einstellungen übernehmen“ */
   animate?: import("./animateH3").H3AnimateSettings;
 }

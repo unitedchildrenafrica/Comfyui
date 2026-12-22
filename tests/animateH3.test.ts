@@ -8,12 +8,16 @@ import {
   H3A_PRESETS,
   applyH3APreset,
   defaultH3AnimateSettings,
+  h3aGifBytes,
+  h3aGifSize,
+  h3aOutSize,
   h3aPrompt,
   h3aSize,
   isH3Lora,
   toH3Settings,
 } from "@/lib/animateH3";
-import { SHIFT_NODE, buildWorkflow } from "@/lib/builders/h3";
+import { GIF_NODE, GIF_SCALE_NODE, HIRES_NODE, SHIFT_NODE, buildWorkflow } from "@/lib/builders/h3";
+import { HD_DENOISE, HD_UPSCALE_NODE, hdPlan, hdScale, scaledSize } from "@/lib/hd";
 import { defaultH3Settings } from "@/lib/defaults";
 import { classifyLora } from "@/lib/loraKinds";
 
@@ -157,6 +161,72 @@ describe("H3-I2V: Workflow", () => {
     expect(wf["2737"].inputs.model).toEqual(["2678", 0]);
     expect(wf["1512:2592"].inputs.model).toEqual(["2737", 0]);
     expect(String(wf["2568"].inputs.filename_prefix)).toMatch(/^video\//);
+  });
+});
+
+describe("H3-I2V: GIF und 1080p", () => {
+  const hiresFor = (f: ReturnType<typeof form>) => ({ scale: hdScale(h3aSize(f.imageWidth, f.imageHeight), h3aOutSize(f)), upscaleModel: "minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors", denoise: HD_DENOISE });
+
+  it("1080p: kurze Seite 1088, der Faktor trifft die Zielgröße genau", () => {
+    for (const [w, h] of [[896, 1152], [1152, 896], [1024, 1024], [1920, 1080], [832, 1216], [500, 3000]]) {
+      const f = form({ imageWidth: w, imageHeight: h, hd: true });
+      const from = h3aSize(w, h);
+      const to = h3aOutSize(f);
+      expect(Math.min(to.width, to.height)).toBe(1088);
+      expect(to.width % 32).toBe(0);
+      expect(to.height % 32).toBe(0);
+      expect(scaledSize(from, hdScale(from, to))).toEqual(to);
+    }
+    expect(h3aOutSize(form({ hd: true }))).toEqual({ width: 1088, height: 1408 });
+    expect(h3aOutSize(form())).toEqual({ width: 768, height: 992 });
+  });
+
+  it("GIF wie das Video: zweite Ausgabe ohne Verkleinern, gleicher Ordner, 24 fps, vor RIFE", () => {
+    const wf = buildWorkflow({ settings: toH3Settings(form({ gif: true, gifSize: "video", interpolation: true }), pod), seed: 1 });
+    expect(wf[GIF_SCALE_NODE]).toBeUndefined();
+    expect(wf[GIF_NODE].class_type).toBe("VHS_VideoCombine");
+    expect(wf[GIF_NODE].inputs).toMatchObject({ format: "image/gif", frame_rate: 24, images: ["1512:2671", 0], filename_prefix: "animieren/%year%-%month%-%day%/clip" });
+    expect(wf["2568"].inputs.filename_prefix).toBe("animieren/%date:yyyy-MM-dd%/clip");
+  });
+
+  it("GIF klein: längere Seite 512; GIF aus: keine zusätzlichen Nodes", () => {
+    const small = buildWorkflow({ settings: toH3Settings(form({ gif: true, gifSize: "small" }), pod), seed: 1 });
+    expect(small[GIF_SCALE_NODE].inputs).toMatchObject({ width: 396, height: 512, image: ["1512:2671", 0] });
+    expect(small[GIF_NODE].inputs.images).toEqual([GIF_SCALE_NODE, 0]);
+    const off = buildWorkflow({ settings: toH3Settings(form({ gif: false }), pod), seed: 1 });
+    expect(off[GIF_NODE]).toBeUndefined();
+    expect(off[GIF_SCALE_NODE]).toBeUndefined();
+    expect(h3aGifSize(form({ gif: false }))).toBeNull();
+  });
+
+  it("1080p: Hochskalier-Durchgang zwischen Sampler und Decode, GIF aus den HD-Bildern", () => {
+    const f = form({ hd: true, gif: true, gifSize: "video" });
+    const settings = toH3Settings(f, { ...pod, hires: hiresFor(f) });
+    // gerechnet wird weiter in der Grundgröße
+    expect(settings).toMatchObject({ width: 768, height: 992 });
+    const wf = buildWorkflow({ settings, seed: 1 });
+    expect(wf[HIRES_NODE].class_type).toBe(HD_UPSCALE_NODE);
+    expect(wf[HIRES_NODE].inputs).toMatchObject({ scale: settings.hires!.scale, denoise: HD_DENOISE });
+    expect(wf["1512:2671"].inputs.samples).toEqual([HIRES_NODE, 0]);
+    expect(wf[GIF_NODE].inputs.images).toEqual(["1512:2671", 0]);
+    // ohne den Schalter kein zweiter Durchgang, auch wenn der Pod ihn könnte
+    const plain = buildWorkflow({ settings: toH3Settings(form(), { ...pod, hires: hiresFor(f) }), seed: 1 });
+    expect(plain[HIRES_NODE]).toBeUndefined();
+  });
+
+  it("ein 1080p-Clip wird von „In HD neu erstellen“ nicht noch einmal hochskaliert", () => {
+    const f = form({ hd: true });
+    const settings = toH3Settings(f, { ...pod, hires: hiresFor(f) });
+    const job = { promptId: "a", generator: "h3", kind: "video", label: "clip", seed: 1, settings, createdAt: 0 } as never;
+    expect(hdPlan(["a"], { a: job }, 1088)[0].skip).toMatch(/hochskaliert/);
+  });
+
+  it("schätzt die GIF-Größe: 1080p ist ein Vielfaches von „klein“", () => {
+    const big = h3aGifBytes(form({ hd: true, gif: true, gifSize: "video", seconds: 5 }));
+    const small = h3aGifBytes(form({ hd: true, gif: true, gifSize: "small", seconds: 5 }));
+    expect(big).toBeGreaterThan(50e6);
+    expect(small).toBeLessThan(15e6);
+    expect(h3aGifBytes(form({ gif: false }))).toBe(0);
   });
 });
 

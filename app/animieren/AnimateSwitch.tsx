@@ -18,7 +18,7 @@ const ENGINES: { value: AnimateEngine; label: string }[] = [
 /** „bereit“ oder „fehlt: <Dateien>“ je Engine */
 const wanText = (s: AnimateStatus) => (s.missingNodes.length ? `Nodes fehlen: ${s.missingNodes.join(", ")}` : s.missingFiles.length ? `fehlt: ${s.missingFiles.join(", ")}` : "bereit");
 const h3Text = (s: AnimateH3Status) =>
-  s.missingNodes.length ? `Nodes fehlen: ${s.missingNodes.join(", ")}` : s.problems.length ? s.problems[0] : s.missingFiles.length ? `fehlt: ${s.missingFiles.map((f) => f.filename).join(", ")}` : "bereit";
+  s.missingNodes.length ? `Nodes fehlen: ${s.missingNodes.join(", ")}` : s.problems.length ? s.problems[0] : s.missingFiles.some((f) => f.kind !== "extra") ? `fehlt: ${s.missingFiles.filter((f) => f.kind !== "extra").map((f) => f.filename).join(", ")}` : "bereit";
 
 /** Seite „Bild animieren“: Umschalter zwischen Wan 2.2 und MiniMax H3, jede Engine mit eigenem Formular */
 export function AnimateSwitch() {

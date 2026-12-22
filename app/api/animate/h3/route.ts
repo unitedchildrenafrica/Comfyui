@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import type { H3AnimateSettings } from "@/lib/animateH3";
+import { type H3AnimateSettings, h3aOutSize } from "@/lib/animateH3";
 import { AnimateInputError } from "@/lib/server/animate";
 import { animateH3Status, checkAnimateH3, submitAnimateH3Job } from "@/lib/server/animateH3";
 import { clearNodeInfoCache } from "@/lib/server/comfy";
@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     if (!settings || typeof settings !== "object") return badRequest("Ungültige Einstellungen");
     if (check) {
       const r = await checkAnimateH3(settings);
-      return Response.json({ workflow: r.workflow, problems: r.problems, prompt: r.settings.fullPrompt, width: r.settings.width, height: r.settings.height });
+      return Response.json({ workflow: r.workflow, problems: r.problems, prompt: r.settings.fullPrompt, width: r.settings.animate ? h3aOutSize(r.settings.animate).width : r.settings.width, height: r.settings.animate ? h3aOutSize(r.settings.animate).height : r.settings.height });
     }
     const { promptId, seed } = await submitAnimateH3Job(settings);
     return Response.json({ promptId, seed, promptIds: [promptId], seeds: [seed] });

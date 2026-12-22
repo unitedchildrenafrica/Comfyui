@@ -3,7 +3,9 @@
 // (lib/builders/h3.ts) im Modus I2VA: das Startbild ist das erste Frame (Timeline-Slot 0), dazu der
 // LoRA-Stack und optional die Sigma-Shift-Node. Die Wan-Animation (lib/animate.ts) bleibt unberührt.
 
+import { gifSize } from "./animate";
 import { defaultH3Settings } from "./defaults";
+import { HD_SHORT_DEFAULT, hdSize } from "./hd";
 import { baseName, findAvailable } from "./notes";
 import type { H3Settings } from "./types";
 import type { ModelType } from "./modelLinks";
@@ -115,6 +117,12 @@ export interface H3AnimateSettings {
   model: string;
   /** RIFE ×2 (48 fps) – aus = genau 24 fps */
   interpolation: boolean;
+  /** 1080p: zweiter Durchgang, der das fertige Latent hochskaliert und nachschärft */
+  hd: boolean;
+  /** Zusätzlich als GIF speichern */
+  gif: boolean;
+  /** GIF-Größe: klein (längere Seite 512 px) oder wie das Video */
+  gifSize: "small" | "video";
   seed: number | null;
   name: string;
 }
@@ -140,6 +148,9 @@ export function defaultH3AnimateSettings(): H3AnimateSettings {
     shiftAudio: 4,
     model: "",
     interpolation: false,
+    hd: false,
+    gif: true,
+    gifSize: "video",
     seed: null,
     name: "",
   };
@@ -150,6 +161,28 @@ export function h3aSize(imageWidth: number, imageHeight: number): { width: numbe
   const aspect = imageWidth > 0 && imageHeight > 0 ? Math.min(2, Math.max(0.5, imageWidth / imageHeight)) : 3 / 4;
   const long = (ratio: number) => Math.max(768, Math.round((768 * ratio) / 32) * 32);
   return aspect >= 1 ? { width: long(aspect), height: 768 } : { width: 768, height: long(1 / aspect) };
+}
+
+/** Größe des fertigen Videos: mit „1080p“ kurze Seite 1088 (32-px-Raster), sonst die Grundgröße */
+export function h3aOutSize(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeight" | "hd">): { width: number; height: number } {
+  const base = h3aSize(s.imageWidth, s.imageHeight);
+  return s.hd ? hdSize(base.width, base.height, HD_SHORT_DEFAULT) : base;
+}
+
+/** Größe des GIFs, null = keins */
+export function h3aGifSize(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeight" | "hd" | "gif" | "gifSize">): { width: number; height: number } | null {
+  if (!s.gif) return null;
+  const out = h3aOutSize(s);
+  return s.gifSize === "small" ? gifSize(out.width, out.height) : out;
+}
+
+/**
+ * Grobe Dateigröße des GIFs in Bytes. GIF speichert jedes Bild fast einzeln (256 Farben, kaum
+ * Kompression zwischen den Bildern) – gerechnet mit rund einem halben Byte pro Bildpunkt.
+ */
+export function h3aGifBytes(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeight" | "hd" | "gif" | "gifSize" | "seconds">): number {
+  const g = h3aGifSize(s);
+  return g ? Math.round(g.width * g.height * s.seconds * H3A_FPS * 0.5) : 0;
 }
 
 const NO_DIALOGUE = "No dialogue, no speech, no voices.";
@@ -225,7 +258,11 @@ export function safeH3AName(name: string) {
 }
 
 /** Formular → Einstellungen des H3-Builders (Modus I2VA, Startbild = Slot 0) */
-export function toH3Settings(form: H3AnimateSettings, pod: { unet: string; textEncoder: string; livePreview: boolean }): H3Settings {
+export function toH3Settings(
+  form: H3AnimateSettings,
+  pod: { unet: string; textEncoder: string; livePreview: boolean; hires?: H3Settings["hires"] },
+): H3Settings {
+  const gif = h3aGifSize(form);
   return {
     ...defaultH3Settings(),
     mode: "I2VA",
@@ -247,6 +284,8 @@ export function toH3Settings(form: H3AnimateSettings, pod: { unet: string; textE
     refs: [{ kind: "image", filename: form.image }],
     clipName: form.name || "clip",
     ...(form.shift ? { sigmaShift: { video: form.shiftVideo, audio: form.shiftAudio } } : {}),
+    ...(form.hd && pod.hires ? { hires: pod.hires } : {}),
+    ...(gif ? { gif: form.gifSize === "small" ? gif : {} } : {}),
     animate: form,
   };
 }

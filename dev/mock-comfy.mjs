@@ -130,7 +130,13 @@ function outputsFor(prompt) {
       out[id] = { images: [{ filename, subfolder: sub, type: "output" }] };
     }
     if (n.class_type === "VHS_VideoCombine") {
-      const prefix = String(n.inputs.filename_prefix ?? "AnimateDiff");
+      // wie ComfyUI (get_save_image_path): %year%/%month%/%day% auflösen
+      const today = new Date();
+      const two = (v) => String(v).padStart(2, "0");
+      const prefix = String(n.inputs.filename_prefix ?? "AnimateDiff")
+        .replace(/%year%/g, String(today.getFullYear()))
+        .replace(/%month%/g, two(today.getMonth() + 1))
+        .replace(/%day%/g, two(today.getDate()));
       const sub = prefix.includes("/") ? prefix.slice(0, prefix.lastIndexOf("/")) : "";
       const gif = String(n.inputs.format).startsWith("image/gif");
       const filename = `${prefix.split("/").pop()}_${String(++counter).padStart(5, "0")}.${gif ? "gif" : "mp4"}`;

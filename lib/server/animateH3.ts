@@ -11,6 +11,8 @@ import {
   H3A_UNET,
   activeH3ALoras,
   defaultH3AnimateSettings,
+  h3aOutSize,
+  h3aSize,
   isH3Lora,
   safeH3AName,
   toH3Settings,
@@ -18,6 +20,7 @@ import {
 import { SHIFT_CLASS, buildWorkflow } from "../builders/h3";
 import type { ApiWorkflow } from "../builders/common";
 import { H3_DIT_EROS } from "../defaults";
+import { HD_DENOISE, HD_UPSCALER, HD_UPSCALE_NODE, hdScale, pickUpscaleModel } from "../hd";
 import { findAvailable } from "../notes";
 import { AnimateInputError } from "./animate";
 import { comboValues, getNodeInfo, queuePrompt } from "./comfy";
@@ -31,7 +34,8 @@ import { randomSeed } from "./submit";
 export const RELOAD_NODES = "bash /workspace/setup.sh video";
 
 export interface AnimateH3File extends Pick<H3AFile, "filename" | "type" | "subfolder" | "url" | "sizeBytes" | "title"> {
-  kind: "model" | "lora";
+  /** "extra" = nur für eine Zusatzfunktion nötig (Latent-Upscaler für 1080p) – hält den Start nicht auf */
+  kind: "model" | "lora" | "extra";
 }
 
 export interface AnimateH3Status {
@@ -49,6 +53,10 @@ export interface AnimateH3Status {
   unets: string[];
   samplers: string[];
   schedulers: string[];
+  /** 1080p: Hochskalier-Node (DaSiWa) vorhanden */
+  hdNode: boolean;
+  /** GIF: VideoHelperSuite vorhanden */
+  gifNode: boolean;
   /** Probleme mit Nodes (fehlen, andere Eingänge), jeweils mit dem Befehl zum Nachladen */
   problems: string[];
   /** Nodes passen und alle Modelle sind da (Motion-LoRAs zählen nicht dazu) */
@@ -74,7 +82,7 @@ type Info = Awaited<ReturnType<typeof getNodeInfo>>;
 const inputsOf = (info: Info) => new Set([...Object.keys(info?.input?.required ?? {}), ...Object.keys(info?.input?.optional ?? {})]);
 
 async function podInfos() {
-  const names = [...new Set([...TEMPLATE_CLASSES, SHIFT_CLASS, "LoraLoader", "LoraLoaderModelOnly"])];
+  const names = [...new Set([...TEMPLATE_CLASSES, SHIFT_CLASS, "LoraLoader", "LoraLoaderModelOnly", HD_UPSCALE_NODE, "VHS_VideoCombine", "ImageScale"])];
   return Object.fromEntries(await Promise.all(names.map(async (n) => [n, await getNodeInfo(n)] as const))) as Record<string, Info>;
 }
 
@@ -106,6 +114,11 @@ function statusFrom(infos: Record<string, Info>): AnimateH3Status {
     if (!findAvailable(l.filename, allLoras))
       missingFiles.push({ kind: "lora", filename: l.filename, type: "lora", subfolder: H3A_FOLDER, url: l.url, sizeBytes: l.sizeBytes, title: `${l.label} (H3 Motion-LoRA)` });
 
+  // 1080p: ohne den gelernten Latent-Upscaler würde die Node nur interpolieren
+  const upscalers = comboValues(infos[HD_UPSCALE_NODE] ?? null, "upscale_model");
+  if (infos[HD_UPSCALE_NODE] && !findAvailable(HD_UPSCALER.filename, upscalers))
+    missingFiles.push({ kind: "extra", filename: HD_UPSCALER.filename, type: "latent_upscaler", subfolder: "", url: HD_UPSCALER.url, sizeBytes: HD_UPSCALER.sizeBytes, title: "Latent-Upscaler (H3, für 1080p)" });
+
   const allUnets = comboValues(infos.UNETLoader ?? null, "unet_name");
   const first = findAvailable(H3A_UNET, allUnets);
   const unets = [...(first ? [first] : []), ...allUnets.filter((u) => u !== first && isH3Unet(u))];
@@ -119,6 +132,8 @@ function statusFrom(infos: Record<string, Info>): AnimateH3Status {
     unets,
     samplers: comboValues(infos.KSamplerSelect ?? null, "sampler_name"),
     schedulers: comboValues(infos.BasicScheduler ?? null, "scheduler"),
+    hdNode: !!infos[HD_UPSCALE_NODE],
+    gifNode: !!infos.VHS_VideoCombine && !!infos.ImageScale,
     problems,
     ready: problems.length === 0 && !missingFiles.some((f) => f.kind === "model"),
   };
@@ -154,6 +169,9 @@ function cleanSettings(s: H3AnimateSettings): H3AnimateSettings {
     shiftAudio: num(s.shiftAudio, 0, 100, d.shiftAudio),
     model: String(s.model ?? ""),
     interpolation: s.interpolation === true,
+    hd: s.hd === true,
+    gif: s.gif !== false,
+    gifSize: s.gifSize === "small" ? "small" : "video",
     seed: s.seed === null || s.seed === undefined || !Number.isFinite(Number(s.seed)) ? null : Number(s.seed),
     name: safeH3AName(String(s.name ?? "")),
   };
@@ -196,6 +214,20 @@ async function buildHere(input: H3AnimateSettings): Promise<AnimateH3Build> {
   if (status.samplers.length && !status.samplers.includes(form.sampler)) problems.push(`Sampler „${form.sampler}“ gibt es auf dem Pod nicht`);
   if (status.schedulers.length && !status.schedulers.includes(form.scheduler)) problems.push(`Scheduler „${form.scheduler}“ gibt es auf dem Pod nicht`);
 
+  // 1080p: zweiter Durchgang wie bei „In HD neu erstellen“ (Latent hochskalieren, ein Schritt nachschärfen)
+  let hires: ReturnType<typeof toH3Settings>["hires"];
+  if (form.hd) {
+    if (!infos[HD_UPSCALE_NODE]) problems.push(`Für 1080p fehlt auf dem Pod die Hochskalier-Node (${HD_UPSCALE_NODE}). Nachladen auf dem Pod: ${RELOAD_NODES} – oder die Auflösung auf 768 stellen`);
+    else if (status.missingFiles.some((f) => f.kind === "extra"))
+      problems.push(`Für 1080p fehlt der Latent-Upscaler ${HD_UPSCALER.filename} – in „Bild animieren“ über „Modelle laden“ holen (oder auf dem Pod: ${RELOAD_NODES})`);
+    else {
+      const from = h3aSize(form.imageWidth, form.imageHeight);
+      hires = { scale: hdScale(from, h3aOutSize(form)), upscaleModel: pickUpscaleModel(comboValues(infos[HD_UPSCALE_NODE], "upscale_model")), denoise: HD_DENOISE };
+    }
+  }
+  if (form.gif && !status.gifNode)
+    problems.push(`Für das GIF fehlt auf dem Pod VideoHelperSuite (VHS_VideoCombine). Nachladen auf dem Pod: ${RELOAD_NODES} – oder „Zusätzlich als GIF“ ausschalten`);
+
   const seed = form.seed ?? randomSeed();
   const settings = toH3Settings(
     { ...form, loras },
@@ -203,6 +235,7 @@ async function buildHere(input: H3AnimateSettings): Promise<AnimateH3Build> {
       unet: unet ?? form.model ?? H3A_UNET,
       textEncoder: textEncoder ?? H3A_MODELS[1].filename,
       livePreview: !!infos.ModelPreviewOverrideKJ,
+      hires,
     },
   );
   // RIFE fehlt → ohne Zwischenbilder (24 fps bleiben)
