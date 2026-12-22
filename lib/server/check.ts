@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { constants as fsConstants, promises as fs } from "node:fs";
 import path from "node:path";
-import { type CheckItem, type CheckSet, checkKind, cleanCustomer, cleanSetName, freeName } from "../check";
+import { type CheckItem, type CheckSet, checkKind, cleanCustomer, cleanFileTitle, cleanSetName, filesNamed, freeName, titledName } from "../check";
 import { config } from "./config";
 import type { FileRef } from "./outputs";
 import { listMedia, resolveOutputFile, resolveOutputFolder } from "./zip";
@@ -52,21 +53,42 @@ function serialAll<T>(sets: string[], fn: () => Promise<T>): Promise<T> {
 
 const isDir = (dir: string) => fs.stat(dir).then((s) => s.isDirectory(), () => false);
 
-/** Stand eines Sets: was schon ✓ hat, für wen es ist und ob es unter „Own“ liegt */
-async function readState(dir: string): Promise<{ kept: Set<string>; customer: string; own: boolean }> {
+interface SetState {
+  /** was schon ✓ hat */
+  kept: Set<string>;
+  /** für wen das Set ist */
+  customer: string;
+  /** liegt unter „Own“ */
+  own: boolean;
+  /** Titel, nach dem die Dateien benannt wurden („Rapunzel“ → Rapunzel 1 …) */
+  title: string;
+  /** heutiger Dateiname → Name, unter dem die Datei aus der Galerie kam (nur wo er sich geändert hat) */
+  orig: Record<string, string>;
+}
+
+async function readState(dir: string): Promise<SetState> {
   try {
-    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown; customer?: unknown; own?: unknown };
-    return { kept: new Set(Array.isArray(s.kept) ? s.kept.map(String) : []), customer: cleanCustomer(s.customer), own: s.own === true };
+    const s = JSON.parse(await fs.readFile(path.join(dir, STATE), "utf8")) as { kept?: unknown; customer?: unknown; own?: unknown; title?: unknown; orig?: unknown };
+    const orig: Record<string, string> = {};
+    if (s.orig && typeof s.orig === "object" && !Array.isArray(s.orig)) for (const [k, v] of Object.entries(s.orig)) if (typeof v === "string") orig[k] = v;
+    return { kept: new Set(Array.isArray(s.kept) ? s.kept.map(String) : []), customer: cleanCustomer(s.customer), own: s.own === true, title: cleanFileTitle(s.title), orig };
   } catch {
-    return { kept: new Set(), customer: "", own: false };
+    return { kept: new Set(), customer: "", own: false, title: "", orig: {} };
   }
 }
 
 /** Nur das Genannte ändern – der Rest des Stands bleibt */
-async function writeState(dir: string, patch: { kept?: Set<string>; customer?: string; own?: boolean }) {
+async function writeState(dir: string, patch: Partial<SetState>) {
   const s = { ...(await readState(dir)), ...patch };
   const tmp = path.join(dir, `${STATE}.${process.pid}.tmp`);
-  await fs.writeFile(tmp, JSON.stringify({ kept: [...s.kept], ...(s.customer ? { customer: s.customer } : {}), ...(s.own ? { own: true } : {}) }));
+  await fs.writeFile(tmp, JSON.stringify({
+      kept: [...s.kept],
+      ...(s.customer ? { customer: s.customer } : {}),
+      ...(s.own ? { own: true } : {}),
+      ...(s.title ? { title: s.title } : {}),
+      ...(Object.keys(s.orig).length ? { orig: s.orig } : {}),
+    }),
+  );
   await fs.rename(tmp, path.join(dir, STATE));
 }
 
@@ -109,11 +131,16 @@ export async function listSets(): Promise<CheckSet[]> {
     const dir = path.join(checkRoot(), e.name);
     await purgeOldTrash(dir);
     const files = await mediaIn(dir);
-    const { kept, customer, own } = await readState(dir);
+    const { kept, customer, own, title } = await readState(dir);
     const st = await fs.stat(dir);
     out.push({
       customer,
       own,
+      title,
+      named: filesNamed(
+        title,
+        files.map((f) => f.name),
+      ),
       name: e.name,
       count: files.length,
       bytes: files.reduce((s, f) => s + f.size, 0),
@@ -126,14 +153,22 @@ export async function listSets(): Promise<CheckSet[]> {
   return out.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-export async function listItems(set: string): Promise<{ items: CheckItem[]; trash: number }> {
+export async function listItems(set: string): Promise<{ items: CheckItem[]; trash: number; title: string; named: boolean }> {
   const dir = setDir(set);
   await fs.access(dir).catch(() => {
     throw new CheckError(`Set „${set}“ gibt es nicht`);
   });
-  const kept = await readKept(dir);
+  const { kept, title } = await readState(dir);
   const items = (await mediaIn(dir)).map((f) => ({ name: f.name, kind: f.kind, size: f.size, kept: kept.has(f.name) }));
-  return { items, trash: (await mediaIn(path.join(dir, TRASH))).length };
+  return {
+    items,
+    trash: (await mediaIn(path.join(dir, TRASH))).length,
+    title,
+    named: filesNamed(
+      title,
+      items.map((i) => i.name),
+    ),
+  };
 }
 
 /** Gleicher Inhalt? (nur bei gleicher Größe aufgerufen) – stückweise, damit auch große Videos gehen */
@@ -219,14 +254,19 @@ export async function copyToCheck(input: {
       if (customers.get(set)) await writeState(dir, { customer: customers.get(set) });
       const trash = path.join(dir, TRASH);
       // Stand vor diesem Aufruf: nur damit wird verglichen (zwei verschiedene Quellen mit gleichem Namen kommen beide mit)
-      const before = [...(await mediaIn(dir)).map((f) => ({ ...f, abs: path.join(dir, f.name) })), ...(await mediaIn(trash)).map((f) => ({ ...f, abs: path.join(trash, f.name) }))];
+      // wurden die Dateien im Set inzwischen umbenannt („Rapunzel 1“), zählt der Name, unter dem sie kamen
+      const { orig } = await readState(dir);
+      const before = [...(await mediaIn(dir)).map((f) => ({ ...f, abs: path.join(dir, f.name) })), ...(await mediaIn(trash)).map((f) => ({ ...f, abs: path.join(trash, f.name) }))].map((f) => ({
+        ...f,
+        came: orig[f.name] ?? f.name,
+      }));
       const taken = new Set(before.map((f) => f.name));
       for (const p of plan.filter((x) => x.set === set)) {
         try {
           const variants = nameVariants(p.ref.filename);
           let known = false;
           for (const f of before) {
-            if (f.size === p.size && variants.test(f.name) && (await sameContent(p.abs, f.abs))) {
+            if (f.size === p.size && variants.test(f.came) && (await sameContent(p.abs, f.abs))) {
               known = true;
               break;
             }
@@ -343,17 +383,19 @@ export async function mergeSets(from: string, into: string): Promise<{ moved: nu
     if (!(await isDir(dest))) throw new CheckError(`Set „${into}“ gibt es nicht mehr`);
     const [a, b] = [await readState(src), await readState(dest)];
     const kept = new Set(b.kept);
-    const have = (await mediaIn(dest)).map((f) => ({ ...f, abs: path.join(dest, f.name) }));
+    const orig = { ...b.orig };
+    const have = (await mediaIn(dest)).map((f) => ({ ...f, abs: path.join(dest, f.name), came: b.orig[f.name] ?? f.name }));
     // Namen müssen über Set und Papierkorb hinweg eindeutig sein – sonst überschreibt „Rückgängig“ etwas
     const taken = new Set([...have.map((f) => f.name), ...(await mediaIn(path.join(dest, TRASH))).map((f) => f.name)]);
     let moved = 0;
     let duplicates = 0;
     for (const f of await mediaIn(src)) {
       const abs = path.join(src, f.name);
-      const variants = nameVariants(f.name);
+      const came = a.orig[f.name] ?? f.name;
+      const variants = nameVariants(came);
       let twin: string | null = null;
       for (const d of have) {
-        if (d.size === f.size && variants.test(d.name) && (await sameContent(abs, d.abs))) {
+        if (d.size === f.size && variants.test(d.came) && (await sameContent(abs, d.abs))) {
           twin = d.name;
           break;
         }
@@ -369,6 +411,7 @@ export async function mergeSets(from: string, into: string): Promise<{ moved: nu
       await fs.rename(abs, path.join(dest, name));
       taken.add(name);
       if (a.kept.has(f.name)) kept.add(name);
+      if (came !== name) orig[name] = came;
       moved++;
     }
     // Aussortiertes mitnehmen; der Zeitstempel bleibt, die 7 Tage laufen also weiter
@@ -378,14 +421,68 @@ export async function mergeSets(from: string, into: string): Promise<{ moved: nu
       const name = freeName(f.name, taken);
       await fs.rename(path.join(src, TRASH, f.name), path.join(dest, TRASH, name));
       taken.add(name);
+      const came = a.orig[f.name] ?? f.name;
+      if (came !== name) orig[name] = came;
     }
     const customer = b.customer || a.customer;
-    await writeState(dest, { kept, customer });
+    await writeState(dest, { kept, customer, orig });
     await fs.rm(src, { recursive: true, force: true });
     // Ziel als „zuletzt geändert“ nach oben holen
     const now = new Date();
     await fs.utimes(dest, now, now).catch(() => {});
     return { moved, duplicates, customer };
+  });
+}
+
+/**
+ * Alle Dateien des Sets der Reihe nach durchbenennen: „Rapunzel“ → Rapunzel 1.png, Rapunzel 2.png …
+ * (Reihenfolge wie in der Prüfung, Endung bleibt, ✓ bleiben). Nochmal aufrufen schließt Lücken,
+ * die durchs Aussortieren entstanden sind. Aussortiertes behält seinen Namen – nur wo er mit einem
+ * neuen zusammenfiele, weicht es aus, damit „Rückgängig“ nichts überschreibt.
+ */
+export function titleFiles(set: string, raw: unknown): Promise<{ title: string; count: number; renamed: number }> {
+  return serial(set, async () => {
+    const dir = setDir(set);
+    if (!(await isDir(dir))) throw new CheckError(`Set „${set}“ gibt es nicht mehr`);
+    const title = cleanFileTitle(raw);
+    if (!title) throw new CheckError("Titel fehlt – z. B. „Rapunzel“ (Buchstaben, Ziffern, Leerzeichen)");
+    const files = await mediaIn(dir);
+    if (!files.length) throw new CheckError("Das Set ist leer");
+    const st = await readState(dir);
+    const ext = (name: string) => name.slice(name.lastIndexOf("."));
+    const plan = files.map((f, i) => ({ from: f.name, to: titledName(title, i + 1, ext(f.name)) }));
+    const targets = new Set(plan.map((p) => p.to));
+    const orig: Record<string, string> = {};
+    const keep = (name: string, was: string) => {
+      const came = st.orig[was] ?? was;
+      if (came !== name) orig[name] = came;
+    };
+
+    // Aussortiertes, das so heißt wie ein neuer Name, weicht aus
+    const trashDir = path.join(dir, TRASH);
+    const trashed = (await mediaIn(trashDir)).map((f) => f.name);
+    const taken = new Set([...targets, ...trashed]);
+    for (const name of trashed) {
+      if (!targets.has(name)) {
+        keep(name, name);
+        continue;
+      }
+      const free = freeName(name, taken);
+      await fs.rename(path.join(trashDir, name), path.join(trashDir, free));
+      taken.add(free);
+      keep(free, name);
+    }
+
+    // erst alle auf Zwischennamen, dann auf die neuen: so überschreibt „Titel 2 → Titel 1“ nichts
+    const movers = plan.filter((p) => p.from !== p.to);
+    const tmp = `umbenennen-${randomUUID().slice(0, 8)}-`;
+    for (const [i, p] of movers.entries()) await fs.rename(path.join(dir, p.from), path.join(dir, `${tmp}${i}${ext(p.from)}`));
+    for (const [i, p] of movers.entries()) await fs.rename(path.join(dir, `${tmp}${i}${ext(p.from)}`), path.join(dir, p.to));
+
+    for (const p of plan) keep(p.to, p.from);
+    const kept = new Set(plan.filter((p) => st.kept.has(p.from)).map((p) => p.to));
+    await writeState(dir, { kept, title, orig });
+    return { title, count: plan.length, renamed: movers.length };
   });
 }
 

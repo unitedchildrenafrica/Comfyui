@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { CheckMergeDialog } from "@/components/CheckMerge";
+import { CheckTitleDialog } from "@/components/CheckTitle";
 import { MegaDialog, MegaUploads } from "@/components/Mega";
 import { ErrorBox } from "@/components/ui";
 import { CHECK_FOLDERS, type CheckFolder, type CheckItem, type CheckSet, checkFolder, nextOpen } from "@/lib/check";
@@ -144,11 +145,26 @@ export default function CheckPage() {
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [loadingSet, setLoadingSet] = useState(false);
 
+  // ---------- Bilder benennen: Titel eingeben → Titel 1, Titel 2 … ----------
+  const [naming, setNaming] = useState<{ set: string; count: number; title: string } | null>(null);
+  const [namingBusy, setNamingBusy] = useState(false);
+  const [namingError, setNamingError] = useState<string | null>(null);
+  /** Titel und „schon so benannt?“ des Sets, das gerade geprüft wird */
+  const [reviewTitle, setReviewTitle] = useState({ title: "", named: false });
+  /** in dieser Prüfung schon nach dem Titel gefragt */
+  const askedTitle = useRef(false);
+  const askTitle = (set: string, count: number, title: string) => {
+    setNamingError(null);
+    setNaming({ set, count, title });
+  };
+
   const openSet = async (set: string) => {
     setLoadingSet(true);
     setReviewError(null);
     try {
-      const r = await api<{ items: CheckItem[]; trash: number }>(`/api/check?set=${encodeURIComponent(set)}`);
+      const r = await api<{ items: CheckItem[]; trash: number; title: string; named: boolean }>(`/api/check?set=${encodeURIComponent(set)}`);
+      setReviewTitle({ title: r.title, named: r.named });
+      askedTitle.current = false;
       setItems(r.items);
       setIdx(Math.max(0, nextOpen(r.items, 0)));
       setHistory([]);
@@ -168,6 +184,43 @@ export default function CheckPage() {
   const open = items.filter((i) => !i.kept).length;
   const done = review !== null && open === 0;
   const current = review !== null && !done ? items[idx] : null;
+
+  // Gerade fertig geprüft (letztes Bild entschieden): nach dem Titel für die Bilder fragen
+  useEffect(() => {
+    if (!review || !done || !items.length || !history.length || reviewTitle.named || askedTitle.current) return;
+    askedTitle.current = true;
+    askTitle(review, items.length, reviewTitle.title);
+  }, [review, done, items.length, history.length, reviewTitle]);
+
+  const saveTitle = async (title: string) => {
+    if (!naming) return;
+    const { set } = naming;
+    setNamingBusy(true);
+    setNamingError(null);
+    try {
+      const r = await api<{ title: string; count: number; renamed: number }>("/api/check", { method: "POST", json: { action: "title", set, title } });
+      const said = r.count === 1 ? `Das Bild in „${set}“ heißt jetzt „${r.title} 1“.` : `Die ${r.count} Dateien in „${set}“ heißen jetzt „${r.title} 1“ bis „${r.title} ${r.count}“.`;
+      setNaming(null);
+      if (review === set) {
+        // die Namen haben sich geändert: Liste neu holen (Rückgängig bezieht sich auf die alten Namen)
+        const fresh = await api<{ items: CheckItem[]; title: string; named: boolean }>(`/api/check?set=${encodeURIComponent(set)}`);
+        setItems(fresh.items);
+        setIdx(Math.max(0, nextOpen(fresh.items, 0)));
+        setHistory([]);
+        setReviewTitle({ title: fresh.title, named: fresh.named });
+        setReviewError(null);
+      }
+      setMsg(said);
+      await load();
+    } catch (err) {
+      setNamingError((err as Error).message);
+    } finally {
+      setNamingBusy(false);
+    }
+  };
+  const titleDialog = naming && (
+    <CheckTitleDialog key={naming.set} set={naming.set} count={naming.count} initial={naming.title} busy={namingBusy} error={namingError} onSave={saveTitle} onClose={() => setNaming(null)} />
+  );
 
   /** Aktion an den Server; schlägt sie fehl, den echten Stand neu laden */
   const send = (set: string, action: string, file: string) =>
@@ -233,7 +286,8 @@ export default function CheckPage() {
 
   // Tastatur (iPad mit Tastatur, PC): → / Enter = behalten, ← / Entf = aussortieren, Z = Rückgängig
   useEffect(() => {
-    if (review === null) return;
+    // im Titel-Feld gehören die Tasten dem Feld
+    if (review === null || naming) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "ArrowRight" || e.key === "Enter") decide("keep");
       else if (e.key === "ArrowLeft" || e.key === "Delete" || e.key === "Backspace") decide("drop");
@@ -358,7 +412,17 @@ export default function CheckPage() {
               <p className="text-sm text-muted">
                 {kept} behalten{dropped ? ` · ${dropped} aussortiert` : ""}
               </p>
+              {items.length > 0 && reviewTitle.named && (
+                <p className="text-sm text-soft">
+                  🏷 Die Bilder heißen „{reviewTitle.title} 1“{items.length > 1 ? ` bis „${reviewTitle.title} ${items.length}“` : ""}
+                </p>
+              )}
               <div className="flex w-full max-w-sm flex-col gap-2">
+                {items.length > 0 && (
+                  <button type="button" className="btn btn-ghost" onClick={() => askTitle(review, items.length, reviewTitle.title)}>
+                    🏷 {reviewTitle.named ? "Bilder anders benennen" : "Bilder benennen"}
+                  </button>
+                )}
                 {items.length > 0 && (
                   <a className="btn btn-primary h-14 text-lg" href={zipUrl(review)} download>
                     ⬇ {files(items.length)} als ZIP{wm ? " 💧" : ""}
@@ -418,6 +482,7 @@ export default function CheckPage() {
           </div>
         )}
         {megaDialog}
+        {titleDialog}
       </div>
     );
   }
@@ -533,8 +598,13 @@ export default function CheckPage() {
                   {s.customer ? "✎ Kunde ändern" : "👤 Kunde eintragen"}
                 </button>
                 <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} umbenennen`} onClick={() => renameSet(s)}>
-                  ✎ Umbenennen
+                  ✎ Set umbenennen
                 </button>
+                {s.count > 0 && (
+                  <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Bilder in Set ${s.name} benennen`} onClick={() => askTitle(s.name, s.count, s.title ?? "")}>
+                    🏷 Bilder benennen
+                  </button>
+                )}
                 {(sets?.length ?? 0) > 1 && (
                   <button type="button" className="min-h-9 text-left text-muted underline" disabled={busy} aria-label={`Set ${s.name} in ein anderes Set legen`} onClick={() => setMergeFrom(s)}>
                     ↪ In anderes Set
@@ -598,6 +668,7 @@ export default function CheckPage() {
         })}
       </ul>
       {megaDialog}
+      {titleDialog}
       {mergeFrom && sets && (
         <CheckMergeDialog from={mergeFrom} sets={sets} busy={busy} thumb={(s) => (s.cover ? fileUrl(s.name, s.cover, { thumb: "1" }) : null)} onPick={mergeInto} onClose={() => setMergeFrom(null)} />
       )}

@@ -15,6 +15,10 @@ export interface CheckSet {
   customer: string;
   /** Von Hand nach „Own“ gelegt: darum kümmert sich der Besitzer selbst */
   own?: boolean;
+  /** Titel, nach dem die Dateien benannt wurden („Rapunzel“ → Rapunzel 1, Rapunzel 2 …), „“ = noch keiner */
+  title?: string;
+  /** Alle Dateien heißen schon nach dem Titel */
+  named?: boolean;
   /** Patreon-Chat dieses Kunden, falls er unter den Mitgliedern gefunden wurde */
   chatUrl?: string | null;
   /** Kunde eingetragen, aber bei Patreon nicht (eindeutig) gefunden */
@@ -71,6 +75,33 @@ export function cleanCustomer(raw: unknown): string {
     .trim()
     .slice(0, 80)
     .trim();
+}
+
+/**
+ * Titel, nach dem die Dateien eines Sets benannt werden: wie eingegeben, nur ohne Zeichen, die in
+ * Dateinamen stören (Pfadtrenner, Anführungszeichen …), und nicht mit - oder . am Anfang. Höchstens 60 Zeichen.
+ */
+export function cleanFileTitle(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/[^\p{L}\p{N} _\-.()&+,!]/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[-.\s]+/, "")
+    .slice(0, 60)
+    .replace(/[.\s]+$/, "");
+}
+
+/** „Rapunzel“, 3, „.png“ → „Rapunzel 3.png“ */
+export const titledName = (title: string, n: number, ext: string) => `${title} ${n}${ext}`;
+
+/** Heißen alle Dateien schon „<Titel> <Zahl>.<Endung>“? */
+export function filesNamed(title: string, names: string[]): boolean {
+  if (!title || !names.length) return false;
+  return names.every((n) => {
+    const dot = n.lastIndexOf(".");
+    const base = dot > 0 ? n.slice(0, dot) : n;
+    return base.startsWith(`${title} `) && /^\d+$/.test(base.slice(title.length + 1));
+  });
 }
 
 /** Freier Dateiname im Set: „a.png“ → „a_2.png“, wenn „a.png“ schon vergeben ist */

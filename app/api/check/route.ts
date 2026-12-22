@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { megaActive } from "@/lib/mega";
-import { CheckError, copyToCheck, deleteSet, dropItem, keepItem, listItems, listSets, mergeSets, purgeTrash, renameSet, resetSet, setCustomer, setOwn, undoItem } from "@/lib/server/check";
+import { CheckError, copyToCheck, deleteSet, dropItem, keepItem, listItems, listSets, mergeSets, purgeTrash, renameSet, resetSet, setCustomer, setOwn, titleFiles, undoItem } from "@/lib/server/check";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { listUploads, retargetUploads } from "@/lib/server/megaUploads";
 import type { FileRef } from "@/lib/server/outputs";
@@ -32,6 +32,7 @@ export async function GET(req: NextRequest) {
  * POST { action: "keep" | "drop" | "undo", set, file }                                          – ✓ / ✗ / Rückgängig
  * POST { action: "reset" | "purge" | "delete-set", set }
  * POST { action: "own", set, own: true | false }                                                – nach „Own“ legen / zurück
+ * POST { action: "title", set, title }                                                         – alle Dateien durchbenennen: „Rapunzel“ → Rapunzel 1 …
  * POST { action: "rename", set, name }                                                          – Set umbenennen → { name }
  * POST { action: "merge", set, into }                                                           – Set in ein anderes legen
  */
@@ -43,7 +44,7 @@ async function uploading(set: string): Promise<Response | null> {
 
 export async function POST(req: NextRequest) {
   try {
-    const b = (await req.json()) as { action?: string; set?: string; file?: string; folders?: unknown; files?: FileRef[]; name?: string; customers?: unknown; customer?: unknown; into?: unknown; own?: unknown };
+    const b = (await req.json()) as { action?: string; set?: string; file?: string; folders?: unknown; files?: FileRef[]; name?: string; customers?: unknown; customer?: unknown; into?: unknown; own?: unknown; title?: unknown };
     const set = String(b.set ?? "");
     const file = String(b.file ?? "");
     switch (b.action) {
@@ -81,6 +82,11 @@ export async function POST(req: NextRequest) {
       case "delete-set":
         await deleteSet(set);
         return Response.json({ ok: true });
+      case "title": {
+        const blocked = await uploading(set);
+        if (blocked) return blocked;
+        return Response.json({ ok: true, ...(await titleFiles(set, b.title)) });
+      }
       case "rename": {
         const blocked = await uploading(set);
         if (blocked) return blocked;
