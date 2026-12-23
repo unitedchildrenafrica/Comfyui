@@ -63,6 +63,10 @@ export interface H3AMotionLora {
   trigger: string;
   /** Hinweise von der Civitai-Seite, kurz */
   note: string;
+  /** Unterordner in loras/ – Standard MiniMaxH3, "" = direkt in loras/ (so legt pod/setup.sh Mystic ab) */
+  folder?: string;
+  /** Andere Dateinamen derselben LoRA (z. B. der Originalname von Civitai) – gelten als „ist da“ */
+  aliases?: string[];
 }
 
 /**
@@ -77,11 +81,24 @@ export const H3A_LORAS: H3AMotionLora[] = [
   { key: "throat", label: "Throat Time", filename: "thr0at_H3_AV_v2-000100.safetensors", url: `${CV}/3399886?fileId=3290337`, sizeBytes: 149_162_048, strength: 1, trigger: "thr0at", note: "1.0. Ausführliche Prompts wirken am besten." },
   { key: "spank", label: "Icy Ass Spank", filename: "IcySlap_v1.safetensors", url: `${CV}/3290857?fileId=3175333`, sizeBytes: 155_110_280, strength: 1, trigger: "icyslap", note: "Stärke steht nicht auf der Seite (1.0 als Start). Schwerpunkt: Klatsch-Geräusch." },
   { key: "finger", label: "Fingering", filename: "h3_base_fingering_v1.1-6000.safetensors", url: `${CV}/3342542?fileId=3229287`, sizeBytes: 155_110_312, strength: 0.8, trigger: "", note: "0.8 auf 10Eros-Max (Seite). Kein Trigger. Trainiert auf: Frau liegt auf dem Rücken, Hand und Gesicht in einem Bild." },
+  // Allgemeine NSFW-LoRA statt einer einzelnen Bewegung. pod/setup.sh legt sie als MysticXXXV4.safetensors direkt in loras/ ab.
+  { key: "mystic", label: "Mystic XXX V4", filename: "MysticXXXV4.safetensors", url: `${CV}/3266628?fileId=3150341`, sizeBytes: 155_095_800, strength: 1, trigger: "", note: "1.0 als Start (Seite); mit anderen LoRAs zusammen niedriger. Kein Trigger – die Stellung im Prompt benennen.", folder: "", aliases: ["MysticXXX_MMH3-V4.safetensors"] },
 ];
 
-/** Weitere H3-LoRAs, die ohne den Ordner MiniMaxH3 trotzdem in der Auswahl stehen (Setup lädt sie flach) */
-const H3A_OTHER_LORAS = ["MysticXXXV4.safetensors", "MysticXXX_MMH3-V4.safetensors"];
-const KNOWN = new Set([...H3A_LORAS.map((l) => l.filename), ...H3A_OTHER_LORAS].map((n) => n.toLowerCase()));
+/** Bekannte H3-Dateien stehen auch ohne den Ordner MiniMaxH3 in der Auswahl (Setup lädt Mystic flach) */
+const KNOWN = new Set(H3A_LORAS.flatMap((l) => [l.filename, ...(l.aliases ?? [])]).map((n) => n.toLowerCase()));
+
+/** Unterordner in loras/, in den die LoRA gehört */
+export const h3aLoraFolder = (l: H3AMotionLora) => l.folder ?? H3A_FOLDER;
+
+/** Name, unter dem der Pod die LoRA führt (auch unter einem anderen ihrer Dateinamen), sonst null */
+export function h3aLoraOnPod(l: H3AMotionLora, available: string[]): string | null {
+  for (const n of [l.filename, ...(l.aliases ?? [])]) {
+    const hit = findAvailable(n, available);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 /** Nur H3-LoRAs anbieten: Ordner loras/MiniMaxH3/ oder eine der bekannten H3-Dateien */
 export function isH3Lora(name: string): boolean {
@@ -225,6 +242,10 @@ export const H3A_PRESETS: H3APreset[] = [
   { id: "spank", name: "Ass Spank", hint: "Bild: von hinten, Hand im Bild", loras: [["spank", 1]], prompt: `icyslap. A hand spanks the adult woman's ass once, firmly; her buttock ripples from the impact and settles. ${STATIC.replace("from the waist up", "close on her hips")}`, soundscape: "One sharp skin slap, a short gasp, quiet room tone." },
   { id: "finger", name: "Fingern", hint: "Bild: auf dem Rücken liegend, Hand am Schritt, Gesicht im Bild", loras: [["finger", 0.8]], prompt: "The adult woman is lying back on a bed fingering her vagina. She slides two fingers in and moves them in and out in a slow, steady rhythm, her mouth slightly open and her eyes half closed. The camera is static, medium close-up showing her face and her hand.", soundscape: "Soft wet sounds in rhythm with her fingers, gentle breathing, quiet room tone." },
   { id: "grope", name: "Brüste kneten", hint: "Bild: frontal, Oberkörper, Hände frei", loras: [], prompt: `The adult woman cups her own breasts with both hands, squeezes and kneads them slowly, pushes them together and lets them settle. ${STATIC}`, soundscape: "Soft skin sounds, quiet breathing, room tone." },
+  { id: "doggy", name: "Doggy (vaginal)", hint: "Bild: von hinten, beide im Bild", loras: [["mystic", 1]], prompt: "Doggy style vaginal sex. The adult man thrusts into the adult woman's pussy from behind with hard, deep strokes; she tilts her hips back to meet each thrust and looks back over her shoulder, flushed. The camera is static, medium close-up.", soundscape: "Soft wet sounds with each deep thrust, rhythmic skin slaps, heavy breathing, quiet room tone." },
+  { id: "missionary-pov", name: "Missionar POV", hint: "Bild: aus seiner Sicht, sie auf dem Rücken, Penis unten im Bild", loras: [["mystic", 1]], prompt: "Missionary position, POV from the man's perspective. The adult woman lies on her back on the bed; his penis slides in and out of her vagina at the bottom of the frame in a steady rhythm, her breasts bouncing with each thrust. His hand rests on her belly and moves up over her chest. The camera is static.", soundscape: "Strong breathing, soft wet sounds, the bed creaking faintly, quiet room tone." },
+  { id: "vaginal", name: "Vaginal (allgemein)", hint: "Bild: Stellung frei, Penis und Vagina im Bild", loras: [["mystic", 1]], prompt: "Vaginal sex. The adult man's penis slides in and out of the adult woman's vagina in a steady, deep rhythm; her body rocks with each thrust and her breasts bounce. The camera is static, medium close-up.", soundscape: "Soft wet sounds, rhythmic skin slaps, heavy breathing, quiet room tone." },
+  { id: "anal", name: "Anal (allgemein)", hint: "Bild: Stellung frei, Penis am Po im Bild", loras: [["mystic", 1]], prompt: "Anal sex. The adult man's penis slides slowly in and out of the adult woman's ass in a steady rhythm; her buttocks ripple with each thrust and she arches her back. The camera is static, medium close-up.", soundscape: "Soft wet sounds, slow rhythmic skin slaps, heavy breathing, quiet room tone." },
   { id: "jiggle-twerk", name: "Jiggle + Twerk", hint: "Kombi, je 0.7", loras: [["jiggle", 0.7], ["twerk", 0.7]], prompt: `The adult woman twerks, causing her ass to jiggle and shake, her buttocks rippling with each movement. ${STATIC.replace("from the waist up", "close on her hips")}`, soundscape: "Soft rhythmic skin sounds, quiet room tone." },
   { id: "blowjob-throat", name: "Blowjob + Throat", hint: "Kombi, je 0.7", loras: [["blowjob", 0.7], ["throat", 0.7]], prompt: `ME$$Y thr0at. The adult woman gives a sloppy blowjob and takes the full length in slow repeated strokes, saliva strings and drool on the shaft. ${STATIC.replace("from the waist up", "close on her face")}`, soundscape: "Wet sloppy sucking and gulping sounds, muffled breathing, quiet room tone." },
 ];
@@ -232,9 +253,9 @@ export const H3A_PRESETS: H3APreset[] = [
 const loraByKey = (key: string) => H3A_LORAS.find((l) => l.key === key);
 const triggersOf = (p: H3APreset) => p.loras.map(([k]) => loraByKey(k)?.trigger ?? "").filter(Boolean);
 
-/** Name der LoRA, wie der Pod sie führt (auch in einem anderen Unterordner), sonst loras/MiniMaxH3/<Datei> */
-export function loraNameOnPod(filename: string, available: string[]): string {
-  return findAvailable(filename, available) ?? `${H3A_FOLDER}/${filename}`;
+/** Name der LoRA, wie der Pod sie führt (auch in einem anderen Unterordner), sonst ihr Zielordner/<Datei> */
+export function loraNameOnPod(l: H3AMotionLora, available: string[]): string {
+  return h3aLoraOnPod(l, available) ?? [h3aLoraFolder(l), l.filename].filter(Boolean).join("/");
 }
 
 /**
@@ -245,7 +266,7 @@ export function loraNameOnPod(filename: string, available: string[]): string {
 export function applyH3APreset(s: H3AnimateSettings, p: H3APreset, available: string[]): H3AnimateSettings {
   const loras = p.loras.flatMap(([key, strength]) => {
     const l = loraByKey(key);
-    return l ? [{ name: loraNameOnPod(l.filename, available), strength, enabled: true }] : [];
+    return l ? [{ name: loraNameOnPod(l, available), strength, enabled: true }] : [];
   });
   const own = s.prompt.trim();
   const untouched = !own || H3A_PRESETS.some((x) => x.prompt === own);

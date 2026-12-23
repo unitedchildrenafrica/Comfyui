@@ -20,6 +20,7 @@ import {
   defaultH3AnimateSettings,
   h3aPrompt,
   h3aGifBytes,
+  h3aLoraOnPod,
   h3aGifSize,
   h3aOutSize,
   h3aSize,
@@ -373,7 +374,7 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
         <div className="grid grid-cols-2 gap-2">
           {H3A_PRESETS.map((p) => {
             const files = p.loras.map(([key]) => H3A_LORAS.find((l) => l.key === key)!).filter(Boolean);
-            const gone = !!status && files.some((l) => !onPod(l.filename));
+            const gone = !!status && files.some((l) => !h3aLoraOnPod(l, podLoras));
             return (
               <button
                 key={p.id}

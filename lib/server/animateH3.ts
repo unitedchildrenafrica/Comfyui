@@ -2,7 +2,6 @@ import template from "@/workflows/MiniMaxH3WF.json";
 import {
   type H3AFile,
   type H3AnimateSettings,
-  H3A_FOLDER,
   H3A_LORAS,
   H3A_MAX_LORAS,
   H3A_MAX_SECONDS,
@@ -11,6 +10,8 @@ import {
   H3A_UNET,
   activeH3ALoras,
   defaultH3AnimateSettings,
+  h3aLoraFolder,
+  h3aLoraOnPod,
   h3aOutSize,
   h3aSize,
   isH3Lora,
@@ -111,8 +112,8 @@ function statusFrom(infos: Record<string, Info>): AnimateH3Status {
     if (!findAvailable(f.filename, list)) missingFiles.push({ kind: "model", filename: f.filename, type: f.type, subfolder: f.subfolder, url: f.url, sizeBytes: f.sizeBytes, title: f.title });
   }
   for (const l of H3A_LORAS)
-    if (!findAvailable(l.filename, allLoras))
-      missingFiles.push({ kind: "lora", filename: l.filename, type: "lora", subfolder: H3A_FOLDER, url: l.url, sizeBytes: l.sizeBytes, title: `${l.label} (H3 Motion-LoRA)` });
+    if (!h3aLoraOnPod(l, allLoras))
+      missingFiles.push({ kind: "lora", filename: l.filename, type: "lora", subfolder: h3aLoraFolder(l), url: l.url, sizeBytes: l.sizeBytes, title: `${l.label} (H3-LoRA)` });
 
   // 1080p: ohne den gelernten Latent-Upscaler würde die Node nur interpolieren
   const upscalers = comboValues(infos[HD_UPSCALE_NODE] ?? null, "upscale_model");

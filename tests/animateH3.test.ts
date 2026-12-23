@@ -79,6 +79,12 @@ describe("H3-I2V: LoRAs und Presets", () => {
     // Fingern: Werte der Civitai-Seite (0.8 auf 10Eros-Max, kein Trigger); „Brüste kneten“ kommt ohne LoRA aus
     expect(H3A_PRESETS.find((p) => p.id === "finger")!.loras).toEqual([["finger", 0.8]]);
     expect(H3A_LORAS.find((l) => l.key === "finger")).toMatchObject({ filename: "h3_base_fingering_v1.1-6000.safetensors", trigger: "" });
+    // Mystic XXX V4: vier Presets mit 1.0; der Pod führt die Datei flach oder unter dem Civitai-Namen
+    for (const id of ["doggy", "missionary-pov", "vaginal", "anal"]) expect(H3A_PRESETS.find((p) => p.id === id)!.loras, id).toEqual([["mystic", 1]]);
+    const doggy = H3A_PRESETS.find((p) => p.id === "doggy")!;
+    expect(applyH3APreset(form({ prompt: "" }), doggy, ["MysticXXXV4.safetensors"]).loras[0].name).toBe("MysticXXXV4.safetensors");
+    expect(applyH3APreset(form({ prompt: "" }), doggy, ["video/MysticXXX_MMH3-V4.safetensors"]).loras[0].name).toBe("video/MysticXXX_MMH3-V4.safetensors");
+    expect(applyH3APreset(form({ prompt: "" }), doggy, []).loras[0].name).toBe("MysticXXXV4.safetensors");
     const grope = H3A_PRESETS.find((p) => p.id === "grope")!;
     expect(grope.loras).toEqual([]);
     const before = applyH3APreset(form({ prompt: "" }), H3A_PRESETS.find((p) => p.id === "twerk")!, []);
@@ -245,8 +251,10 @@ describe("H3-I2V: Setup und Downloads", () => {
     const sh = readFileSync(path.join(__dirname, "..", "pod", "setup.sh"), "utf8");
     const rows = sh.match(/<<'LORAS'\n([\s\S]*?)\nLORAS/)![1].split("\n").map((l) => l.trim().split(/\s+/));
     const motion = rows.filter((r) => r[3] === H3A_FOLDER);
-    expect(motion.map((r) => `${r[0]} ${r[1]}?fileId=${r[2]}`).sort()).toEqual(H3A_LORAS.map((l) => `${l.filename} ${l.url.split("/models/")[1]}`).sort());
-    expect(rows.filter((r) => r[3] !== H3A_FOLDER).map((r) => r[0])).toEqual(["MysticXXXV4.safetensors"]);
+    const line = (l: (typeof H3A_LORAS)[number]) => `${l.filename} ${l.url.split("/models/")[1]}`;
+    expect(motion.map((r) => `${r[0]} ${r[1]}?fileId=${r[2]}`).sort()).toEqual(H3A_LORAS.filter((l) => l.folder === undefined).map(line).sort());
+    // Mystic liegt direkt in loras/ – dieselbe Datei und derselbe Link wie in der App
+    expect(rows.filter((r) => r[3] !== H3A_FOLDER).map((r) => `${r[0]} ${r[1]}?fileId=${r[2]}`)).toEqual(H3A_LORAS.filter((l) => l.folder === "").map(line));
     for (const l of H3A_LORAS) expect(l.url.startsWith("https://civitai.red/api/download/models/")).toBe(true);
   });
 
