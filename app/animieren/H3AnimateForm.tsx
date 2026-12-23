@@ -384,13 +384,13 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
               >
                 <span className="block font-medium">{p.name}</span>
                 <span className="mt-0.5 block text-xs text-muted">{p.hint}</span>
-                <span className="mt-0.5 block text-xs text-muted">{p.loras.map(([, str]) => str.toFixed(2)).join(" + ")}</span>
+                <span className="mt-0.5 block text-xs text-muted">{p.loras.length ? p.loras.map(([, str]) => str.toFixed(2)).join(" + ") : "ohne LoRA"}</span>
                 {gone && <span className="mt-1 block text-xs text-amber-300">LoRA fehlt noch</span>}
               </button>
             );
           })}
         </div>
-        <p className="text-xs text-muted">Ein Tipp setzt LoRA, Stärke und Trigger. Eigener Prompt-Text bleibt stehen und bekommt nur den Trigger davor.</p>
+        <p className="text-xs text-muted">Ein Tipp setzt LoRA, Stärke und Trigger („ohne LoRA“ schaltet alle LoRAs ab). Eigener Prompt-Text bleibt stehen und bekommt nur den Trigger davor.</p>
       </Section>
 
       <Section title="Bewegung" defaultOpen>

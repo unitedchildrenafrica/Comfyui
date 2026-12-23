@@ -20,6 +20,7 @@ export const SETUP_VIDEO_LORAS = [
   "MessyBlowjob_v1_H3.safetensors",
   "thr0at_H3_AV_v2-000100.safetensors",
   "IcySlap_v1.safetensors",
+  "h3_base_fingering_v1.1-6000.safetensors",
   "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors",
   "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
   "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",

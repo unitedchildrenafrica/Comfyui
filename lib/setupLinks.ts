@@ -21,6 +21,7 @@ const SETUP_LORAS: [string, string][] = [
   ["MessyBlowjob_v1_H3.safetensors", "3399472?fileId=3289886"],
   ["thr0at_H3_AV_v2-000100.safetensors", "3399886?fileId=3290337"],
   ["IcySlap_v1.safetensors", "3290857?fileId=3175333"],
+  ["h3_base_fingering_v1.1-6000.safetensors", "3342542?fileId=3229287"],
 ];
 
 /**

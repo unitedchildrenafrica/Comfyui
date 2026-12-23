@@ -76,6 +76,13 @@ describe("H3-I2V: LoRAs und Presets", () => {
     }
     expect(H3A_PRESETS.find((p) => p.id === "jiggle-twerk")!.loras.map(([k]) => k)).toEqual(["jiggle", "twerk"]);
     expect(H3A_PRESETS.find((p) => p.id === "blowjob-throat")!.loras.map(([k]) => k)).toEqual(["blowjob", "throat"]);
+    // Fingern: Werte der Civitai-Seite (0.8 auf 10Eros-Max, kein Trigger); „Brüste kneten“ kommt ohne LoRA aus
+    expect(H3A_PRESETS.find((p) => p.id === "finger")!.loras).toEqual([["finger", 0.8]]);
+    expect(H3A_LORAS.find((l) => l.key === "finger")).toMatchObject({ filename: "h3_base_fingering_v1.1-6000.safetensors", trigger: "" });
+    const grope = H3A_PRESETS.find((p) => p.id === "grope")!;
+    expect(grope.loras).toEqual([]);
+    const before = applyH3APreset(form({ prompt: "" }), H3A_PRESETS.find((p) => p.id === "twerk")!, []);
+    expect(applyH3APreset(before, grope, [])).toMatchObject({ loras: [], prompt: grope.prompt, presetId: "grope" });
     // je LoRA ein eigenes Preset
     for (const l of H3A_LORAS) expect(H3A_PRESETS.some((p) => p.loras.length === 1 && p.loras[0][0] === l.key), l.key).toBe(true);
   });

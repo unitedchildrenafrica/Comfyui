@@ -403,7 +403,7 @@ if want video; then
   ln -sf "$M/vae/MiniMaxH3/minimax_h3_audio_vae_fp32.safetensors" "$M/vae/minimax_h3_audio_vae_fp32.safetensors"
 
   step "7b. Video: LoRAs"
-  # Nur noch Mystic XXX V4 und die sechs Motion-LoRAs für „Bild animieren“ (MiniMax H3). Die Motion-
+  # Nur noch Mystic XXX V4 und die sieben Motion-LoRAs für „Bild animieren“ (MiniMax H3). Die Motion-
   # LoRAs liegen unter ihrem Originalnamen von Civitai in loras/MiniMaxH3 – dieselbe Liste wie
   # H3A_LORAS in lib/animateH3.ts. Zeile: <datei> <versions-id> <datei-id> [unterordner]
   while read -r name id fid sub; do
@@ -417,6 +417,7 @@ breastplayjiggle_h3_v2.safetensors 3278283 3162350 MiniMaxH3
 MessyBlowjob_v1_H3.safetensors 3399472 3289886 MiniMaxH3
 thr0at_H3_AV_v2-000100.safetensors 3399886 3290337 MiniMaxH3
 IcySlap_v1.safetensors 3290857 3175333 MiniMaxH3
+h3_base_fingering_v1.1-6000.safetensors 3342542 3229287 MiniMaxH3
 LORAS
 
   step "7b2. Video: weitere Modelle der Schnellwahl"
