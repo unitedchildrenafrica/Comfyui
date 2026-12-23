@@ -79,7 +79,12 @@ const node = (h) => {
     return null;
   }
 };
-const save = (n) => fs.writeFileSync(path.join(nodesDir, `${n.h}.json`), JSON.stringify(n));
+// erst fertig schreiben, dann umbenennen – parallele Aufrufe lesen sonst eine halb geschriebene Datei
+const save = (n) => {
+  const tmp = path.join(dir, `tmp-${process.pid}-${n.h}`);
+  fs.writeFileSync(tmp, JSON.stringify(n));
+  fs.renameSync(tmp, path.join(nodesDir, `${n.h}.json`));
+};
 const all = () => fs.readdirSync(nodesDir).map((f) => JSON.parse(fs.readFileSync(path.join(nodesDir, f), "utf8")));
 const children = (h) => all().filter((n) => n.parent === h).sort((a, b) => a.seq - b.seq);
 const newHandle = () => Array.from({ length: 8 }, () => "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[Math.floor(Math.random() * 64)]).join("");

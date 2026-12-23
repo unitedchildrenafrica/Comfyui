@@ -37,12 +37,10 @@ interface State {
   /** Ordner-ID → Name, damit ein Klick im Ordner-Fenster nur einen Aufruf braucht */
   names: Map<string, string>;
   tmpCleaned: boolean;
-  /** läuft, solange auf das Wiederaufnehmen der Sitzung gewartet wird (alle Wartenden teilen sich das) */
-  resume?: Promise<boolean> | null;
 }
 
 const g = globalThis as unknown as { __megaCmd?: State };
-const st = (g.__megaCmd ??= { pending: null, lock: Promise.resolve(), verifiedAt: 0, names: new Map(), tmpCleaned: false, resume: null });
+const st = (g.__megaCmd ??= { pending: null, lock: Promise.resolve(), verifiedAt: 0, names: new Map(), tmpCleaned: false });
 
 const home = () => config.dataPath("megacmd-home");
 const accountFile = () => config.dataPath("mega-account.json");
@@ -130,33 +128,24 @@ async function hasSession(): Promise<boolean> {
 }
 
 /**
+ * Befehl, der eine Anmeldung braucht.
+ *
  * Nach jedem Neustart (der App – ihr Dienst nimmt MEGAcmd mit – oder nur von MEGAcmd) nimmt MEGAcmd seine
  * Sitzung wieder auf und lädt den Dateibaum des Kontos. Befehle warten darauf nur rund 7 s
  * (RESUME_SESSION_TIMEOUT im Quellcode von MEGAcmd) und melden danach „Not logged in“, obwohl die Sitzung
  * gleich wieder da ist. Solange MEGAcmd noch eine gespeicherte Sitzung hat, ist das kein Abmelden:
- * hier wird gewartet, bis whoami das Konto nennt.
- * true = angemeldet, false = MEGAcmd hat keine Sitzung (mehr). Dauert es zu lange: Fehler.
+ * der Befehl wird wiederholt, bis er durchgeht – höchstens RESUME_MS lang (danach meldet failure, dass
+ * Mega noch lädt).
  */
-function resumed(): Promise<boolean> {
-  return (st.resume ??= (async () => {
-    const until = Date.now() + RESUME_MS;
-    for (;;) {
-      if (!(await hasSession())) return false;
-      if (emailOf(await run("whoami", []))) return true;
-      if (Date.now() > until) throw new MegaError(STILL_LOADING, true);
-      await new Promise((r) => setTimeout(r, resumePollMs()));
-    }
-  })().finally(() => {
-    st.resume = null;
-  }));
-}
-
-/** Befehl, der eine Anmeldung braucht: nimmt MEGAcmd seine Sitzung gerade erst wieder auf, abwarten und nochmal */
 async function use(cmd: string, args: string[], opts?: Parameters<typeof start>[2]): Promise<Result> {
-  const r = await run(cmd, args, opts);
-  if (!notLoggedIn(r) || !(await hasSession())) return r;
-  console.log(`[mega] MEGAcmd nimmt seine Sitzung noch auf – „${cmd}“ wartet`);
-  return (await resumed()) ? run(cmd, args, opts) : r;
+  let r = await run(cmd, args, opts);
+  const until = Date.now() + RESUME_MS;
+  for (let tries = 0; notLoggedIn(r) && Date.now() < until && (await hasSession()); tries++) {
+    if (!tries) console.log(`[mega] MEGAcmd nimmt seine Sitzung noch auf – „${cmd}“ wartet`);
+    await new Promise((done) => setTimeout(done, resumePollMs()));
+    r = await run(cmd, args, opts);
+  }
+  return r;
 }
 
 async function readAccount(): Promise<string | null> {
@@ -371,7 +360,7 @@ export const megaCmd: MegaBackend = {
       // dann sind die Ordner da, wenn das Mega-Fenster aufgeht
       st.verifiedAt = Date.now();
       run("whoami", [])
-        // „Not logged in“ kurz nach einem Neustart heißt nur: MEGAcmd lädt das Konto noch (siehe resumed)
+        // „Not logged in“ kurz nach einem Neustart heißt nur: MEGAcmd lädt das Konto noch (siehe use)
         .then(async (r) => (notLoggedIn(r) && !(await hasSession()) ? dropAccount() : undefined))
         .catch(() => {});
     }
@@ -398,13 +387,10 @@ export const megaCmd: MegaBackend = {
     dropPending();
 
     // Ist MEGAcmd mit dem Konto schon angemeldet, braucht es keinen neuen Login bei Mega
-    let who = await run("whoami", []);
-    if (notLoggedIn(who) && (await hasSession())) {
-      // MEGAcmd nimmt gerade eine gespeicherte Sitzung wieder auf – abwarten statt dazwischen neu anzumelden.
-      // Kommt sie nicht zustande, räumt das Abmelden unten sie weg.
-      if (await resumed().catch(() => false)) who = await run("whoami", []);
-      else await run("logout", []).catch(() => {});
-    }
+    // Nimmt MEGAcmd gerade eine gespeicherte Sitzung wieder auf, abwarten statt dazwischen neu anzumelden.
+    // Kommt sie nicht zustande, wird sie weggeräumt und ganz normal angemeldet.
+    const who = await use("whoami", []);
+    if (notLoggedIn(who) && (await hasSession())) await run("logout", []).catch(() => {});
     const loggedInAs = emailOf(who);
     if (loggedInAs === email) return saveAccount(email);
     if (loggedInAs) await run("logout", []);
