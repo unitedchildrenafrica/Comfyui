@@ -37,10 +37,12 @@ interface State {
   /** Ordner-ID → Name, damit ein Klick im Ordner-Fenster nur einen Aufruf braucht */
   names: Map<string, string>;
   tmpCleaned: boolean;
+  /** läuft, solange auf das Wiederaufnehmen der Sitzung gewartet wird (alle Wartenden teilen sich das) */
+  resume?: Promise<boolean> | null;
 }
 
 const g = globalThis as unknown as { __megaCmd?: State };
-const st = (g.__megaCmd ??= { pending: null, lock: Promise.resolve(), verifiedAt: 0, names: new Map(), tmpCleaned: false });
+const st = (g.__megaCmd ??= { pending: null, lock: Promise.resolve(), verifiedAt: 0, names: new Map(), tmpCleaned: false, resume: null });
 
 const home = () => config.dataPath("megacmd-home");
 const accountFile = () => config.dataPath("mega-account.json");
@@ -55,10 +57,15 @@ const LOGIN_MS = 5 * 60_000;
 /** So lange darf ein Upload ohne jedes Lebenszeichen hängen */
 const STALL_MS = 15 * 60_000;
 const VERIFY_MS = 60_000;
+/** So lange darf MEGAcmd nach einem Neustart brauchen, bis das Konto wieder geladen ist */
+const RESUME_MS = 3 * 60_000;
+/** Nur für Tests kürzer */
+const resumePollMs = () => Number(process.env.MEGA_RESUME_POLL_MS) || 2000;
 
 const NOT_INSTALLED = "MEGAcmd ist auf dem Server nicht installiert – auf dem Server einmal bash /root/setup-server.sh ausführen";
 const NEED_CODE = "Dieses Konto hat die Zwei-Faktor-Anmeldung an – bitte den 6-stelligen Code eingeben";
 const NOT_FOUND = "Ordner bei Mega nicht gefunden";
+const STILL_LOADING = "Mega lädt nach dem Neustart noch das Konto – bitte in ein paar Minuten nochmal starten";
 
 function start(cmd: string, args: string[], opts: { onData?: (text: string) => void; timeoutMs?: number; stallMs?: number; keepStdin?: boolean } = {}) {
   mkdirSync(home(), { recursive: true, mode: 0o700 });
@@ -113,6 +120,45 @@ function said(r: Result): string {
 
 const notLoggedIn = (r: Result) => r.code === 57 || /Not logged in/i.test(said(r));
 
+/** Hat MEGAcmd eine gespeicherte Sitzung? Beim Abmelden (auch wenn Mega die Sitzung ablehnt) leert MEGAcmd die Datei. */
+async function hasSession(): Promise<boolean> {
+  try {
+    return (await fs.readFile(path.join(home(), ".megaCmd", "session"), "utf8")).trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Nach jedem Neustart (der App – ihr Dienst nimmt MEGAcmd mit – oder nur von MEGAcmd) nimmt MEGAcmd seine
+ * Sitzung wieder auf und lädt den Dateibaum des Kontos. Befehle warten darauf nur rund 7 s
+ * (RESUME_SESSION_TIMEOUT im Quellcode von MEGAcmd) und melden danach „Not logged in“, obwohl die Sitzung
+ * gleich wieder da ist. Solange MEGAcmd noch eine gespeicherte Sitzung hat, ist das kein Abmelden:
+ * hier wird gewartet, bis whoami das Konto nennt.
+ * true = angemeldet, false = MEGAcmd hat keine Sitzung (mehr). Dauert es zu lange: Fehler.
+ */
+function resumed(): Promise<boolean> {
+  return (st.resume ??= (async () => {
+    const until = Date.now() + RESUME_MS;
+    for (;;) {
+      if (!(await hasSession())) return false;
+      if (emailOf(await run("whoami", []))) return true;
+      if (Date.now() > until) throw new MegaError(STILL_LOADING, true);
+      await new Promise((r) => setTimeout(r, resumePollMs()));
+    }
+  })().finally(() => {
+    st.resume = null;
+  }));
+}
+
+/** Befehl, der eine Anmeldung braucht: nimmt MEGAcmd seine Sitzung gerade erst wieder auf, abwarten und nochmal */
+async function use(cmd: string, args: string[], opts?: Parameters<typeof start>[2]): Promise<Result> {
+  const r = await run(cmd, args, opts);
+  if (!notLoggedIn(r) || !(await hasSession())) return r;
+  console.log(`[mega] MEGAcmd nimmt seine Sitzung noch auf – „${cmd}“ wartet`);
+  return (await resumed()) ? run(cmd, args, opts) : r;
+}
+
 async function readAccount(): Promise<string | null> {
   try {
     return String((JSON.parse(await fs.readFile(accountFile(), "utf8")) as { email?: unknown }).email ?? "") || null;
@@ -136,6 +182,8 @@ async function dropAccount() {
 async function failure(r: Result, at: "login" | "use" = "use"): Promise<MegaError> {
   const msg = said(r);
   if (at === "use" && notLoggedIn(r)) {
+    // MEGAcmd hat seine Sitzung noch – es lädt nur (noch) das Konto. Die Anmeldung der App bleibt.
+    if (await hasSession()) return new MegaError(STILL_LOADING, true);
     const had = await readAccount();
     await dropAccount();
     return new MegaError(had ? "Mega-Sitzung beendet – bitte neu anmelden" : "Nicht bei Mega angemeldet", true);
@@ -171,7 +219,7 @@ interface Row {
 
 /** Inhalt eines Ordners: „/“ = oberste Ebene der Cloud, sonst H:<Handle> */
 async function list(where: string): Promise<Row[]> {
-  const r = await run("ls", ["-l", "--show-handles", "--time-format=ISO6081_WITH_TIME", where]);
+  const r = await use("ls", ["-l", "--show-handles", "--time-format=ISO6081_WITH_TIME", where]);
   if (r.code !== 0) throw await failure(r);
   const rows: Row[] = [];
   for (const line of r.out.split(/\r?\n/)) {
@@ -227,10 +275,10 @@ async function mkdirIn(parentId: string | null, raw: string, fresh = false): Pro
   const existing = await find();
   if (existing) return existing;
   const r = await withLock(async () => {
-    if (!handles.length) return run("mkdir", [`/${name}`]);
+    if (!handles.length) return use("mkdir", [`/${name}`]);
     // MEGAcmd legt Ordner nur über einen Pfad an – deshalb erst per Handle in den Zielordner wechseln
-    const cd = await run("cd", [where(handles)]);
-    return cd.code === 0 ? run("mkdir", [name]) : cd;
+    const cd = await use("cd", [where(handles)]);
+    return cd.code === 0 ? use("mkdir", [name]) : cd;
   });
   const created = await find();
   if (created) return created;
@@ -268,7 +316,7 @@ async function target(folder: MegaFolder): Promise<MegaTarget> {
         }
       };
       try {
-        const r = await run("put", [local, `H:${handle}`], { onData: progress, stallMs: STALL_MS });
+        const r = await use("put", [local, `H:${handle}`], { onData: progress, stallMs: STALL_MS });
         if (r.code !== 0) throw await failure(r);
       } catch (err) {
         // was dieser Versuch schon als Fortschritt gemeldet hat, wieder abziehen
@@ -282,12 +330,12 @@ async function target(folder: MegaFolder): Promise<MegaTarget> {
     },
     async link() {
       // -f: ohne Rückfrage (Mega fragt sonst beim allerersten Link nach den Urheberrechts-Bedingungen)
-      const made = await run("export", ["-a", "-f", `H:${handle}`]);
+      const made = await use("export", ["-a", "-f", `H:${handle}`]);
       const fresh = made.code === 0 ? /Exported .*: (https:\/\/mega\.nz\/\S+)/.exec(made.out)?.[1] : undefined;
       if (fresh) return fresh;
       if (notLoggedIn(made)) throw await failure(made);
       // schon freigegeben: den vorhandenen Link nehmen. Aufgelistet wird alles Freigegebene darunter, der Ordner selbst zuletzt
-      const shown = await run("export", [`H:${handle}`]);
+      const shown = await use("export", [`H:${handle}`]);
       const existing = [...shown.out.matchAll(/folder link: (https:\/\/mega\.nz\/[^\s)]+)/g)].at(-1)?.[1];
       if (existing) return existing;
       throw made.code !== 0 && !/already exported/i.test(said(made)) ? await failure(made) : new MegaError("Mega: Link konnte nicht erzeugt werden");
@@ -323,7 +371,8 @@ export const megaCmd: MegaBackend = {
       // dann sind die Ordner da, wenn das Mega-Fenster aufgeht
       st.verifiedAt = Date.now();
       run("whoami", [])
-        .then((r) => (notLoggedIn(r) ? dropAccount() : undefined))
+        // „Not logged in“ kurz nach einem Neustart heißt nur: MEGAcmd lädt das Konto noch (siehe resumed)
+        .then(async (r) => (notLoggedIn(r) && !(await hasSession()) ? dropAccount() : undefined))
         .catch(() => {});
     }
     return { connected: !!email, email };
@@ -349,7 +398,14 @@ export const megaCmd: MegaBackend = {
     dropPending();
 
     // Ist MEGAcmd mit dem Konto schon angemeldet, braucht es keinen neuen Login bei Mega
-    const loggedInAs = emailOf(await run("whoami", []));
+    let who = await run("whoami", []);
+    if (notLoggedIn(who) && (await hasSession())) {
+      // MEGAcmd nimmt gerade eine gespeicherte Sitzung wieder auf – abwarten statt dazwischen neu anzumelden.
+      // Kommt sie nicht zustande, räumt das Abmelden unten sie weg.
+      if (await resumed().catch(() => false)) who = await run("whoami", []);
+      else await run("logout", []).catch(() => {});
+    }
+    const loggedInAs = emailOf(who);
     if (loggedInAs === email) return saveAccount(email);
     if (loggedInAs) await run("logout", []);
     await dropAccount();

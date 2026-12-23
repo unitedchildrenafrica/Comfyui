@@ -186,6 +186,8 @@ function finish(u: MegaUpload, status: MegaUpload["status"], error?: string) {
   st.cancel.delete(u.id);
   if (st.list) trim(st.list);
   saveSoon();
+  // im Server-Log nachvollziehbar (journalctl -u pod-frontend | grep "\[mega\]")
+  console.log(`[mega] Upload „${u.name}“ ${status}: ${u.done} hochgeladen, ${u.skipped} schon da, ${u.failed.length} fehlgeschlagen von ${u.total}${u.error ? ` – ${u.error}` : ""}${u.failed.length ? ` – z. B. ${u.failed[0]}` : ""}`);
 }
 
 async function work() {
@@ -215,6 +217,7 @@ function parallel(): number {
 async function run({ upload: u, files, deps }: Job) {
   u.status = "running";
   saveSoon();
+  console.log(`[mega] Upload „${u.name}“ startet: ${files.length} Dateien, ${Math.round(u.bytes / 1e6)} MB${u.wm ? ", mit Wasserzeichen" : ""}`);
   const target = await deps.open(u.targetId, u.name);
   const claimed = new Set<string>();
   let next = 0;

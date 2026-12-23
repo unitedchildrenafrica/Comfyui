@@ -110,8 +110,17 @@ const flags = words.filter((w, i) => i > 0 && w.startsWith("-"));
 const args = words.filter((w, i) => i > 0 && !w.startsWith("-"));
 const opt = (name) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3);
 
+// Wie das echte MEGAcmd: die Sitzung liegt in ~/.megaCmd/session, nach dem Abmelden ist die Datei leer
+const realSession = path.join(process.env.HOME, ".megaCmd", "session");
+
 function needLogin() {
   if (!session()) fail(57, "Not logged in.");
+  // „resuming“ = so viele Befehle melden noch „Not logged in“, weil das Konto nach einem Neustart erst lädt
+  const left = Number(read("resuming")) || 0;
+  if (left > 0) {
+    write("resuming", String(left - 1));
+    fail(57, "Not logged in.");
+  }
 }
 
 async function main() {
@@ -142,6 +151,7 @@ async function main() {
         if (code !== "123456") fail(5, "Login failed: incorrect authentication");
       }
       write("session", email);
+      fs.writeFileSync(realSession, "SESSION-" + email);
       process.stderr.write("Fetching nodes ||########################################||(1/1 MB: 100.00 %) \n");
       return;
     }
@@ -149,6 +159,8 @@ async function main() {
     case "logout":
       say("Logging out...");
       fs.rmSync(path.join(dir, "session"), { force: true });
+      fs.rmSync(path.join(dir, "resuming"), { force: true });
+      fs.writeFileSync(realSession, "");
       return;
 
     case "ls": {

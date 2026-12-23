@@ -232,8 +232,49 @@ describe("Mega über MEGAcmd", () => {
     expect(stored(folder.id).map((f) => `${f.name}=${f.data}`).sort()).toEqual(Array.from({ length: 8 }, (_, i) => `bild_${i}.png=inhalt ${i}`));
   });
 
+  it("nach einem Neustart lädt MEGAcmd das Konto noch: Upload wartet, statt mit „abgemeldet“ abzubrechen", async () => {
+    process.env.MEGA_RESUME_POLL_MS = "20";
+    const src = path.join(root, "set3");
+    mkdirSync(src, { recursive: true });
+    writeFileSync(path.join(src, "a.png"), "aaaa");
+    // die nächsten fünf Befehle melden „Not logged in“, obwohl MEGAcmd seine Sitzung noch hat
+    writeFileSync(path.join(stubState, "resuming"), "5");
+    const target = await mega.open(null, "nach neustart");
+    expect(await mega.status()).toEqual({ connected: true, email: "a@b.de" });
+
+    // auch mitten im Set (MEGAcmd allein neu gestartet): vier Dateien gleichzeitig warten gemeinsam
+    writeFileSync(path.join(stubState, "resuming"), "6");
+    clearCalls();
+    await Promise.all(["a.png", "b.png", "c.png", "d.png"].map((n) => target.put(n, { path: path.join(src, "a.png"), size: 4 })));
+    const folder = (await mega.folders(null)).folders.find((f) => f.name === "nach neustart") as { id: string };
+    expect(stored(folder.id).map((f) => f.name).sort()).toEqual(["a.png", "b.png", "c.png", "d.png"]);
+    expect(await target.link()).toMatch(/^https:\/\/mega\.nz\/folder\//);
+
+    // der Status-Abgleich im Hintergrund meldet in dieser Zeit nicht ab
+    writeFileSync(path.join(stubState, "resuming"), "1");
+    const real = Date.now;
+    Date.now = () => real() + 10 * 60_000;
+    try {
+      await mega.status();
+    } finally {
+      Date.now = real;
+    }
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await mega.status()).toEqual({ connected: true, email: "a@b.de" });
+
+    // erneutes Anmelden in dieser Zeit: abwarten statt MEGAcmd ab- und wieder anzumelden
+    writeFileSync(path.join(stubState, "resuming"), "2");
+    clearCalls();
+    await mega.login("a@b.de", "wird-nicht-gebraucht");
+    expect(calls().filter((c) => c[0] === "login" || c[0] === "logout")).toEqual([]);
+    expect(await mega.status()).toEqual({ connected: true, email: "a@b.de" });
+    delete process.env.MEGA_RESUME_POLL_MS;
+  });
+
   it("Sitzung bei Mega beendet (z. B. Passwort geändert): klare Meldung, Status zeigt abgemeldet", async () => {
     rmSync(path.join(stubState, "session"));
+    // wie das echte MEGAcmd: lehnt Mega die Sitzung ab, leert es seine Sitzungsdatei
+    writeFileSync(path.join(data, "megacmd-home", ".megaCmd", "session"), "");
     const err = await mega.folders(null).catch((e) => e);
     expect(err.message).toMatch(/neu anmelden/);
     expect(err.fatal).toBe(true);
