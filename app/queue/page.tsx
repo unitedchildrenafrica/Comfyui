@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { BellToggle } from "@/components/Alarm";
 import { LiveProgress } from "@/components/LiveProgress";
@@ -32,6 +33,7 @@ interface QueueItem {
   kind: string | null;
   batchId: string | null;
   podId?: string;
+  studio?: boolean;
 }
 
 interface RecentItem {
@@ -42,6 +44,7 @@ interface RecentItem {
   status: string;
   error?: string | null;
   durationMs: number | null;
+  studio?: boolean;
 }
 
 export default function QueuePage() {
@@ -110,9 +113,12 @@ export default function QueuePage() {
     }
   };
 
-  const running = mine(queue?.running ?? []);
-  const pending = mine(queue?.pending ?? []);
-  const recent = mine(queue?.recent ?? []).slice(0, 8);
+  // „KI Influencer“ hat seine eigene Anzeige – hier nur als Zahl, weil diese Jobs denselben Pod belegen
+  const portal = <T extends { studio?: boolean }>(list: T[]) => list.filter((x) => !x.studio);
+  const running = portal(mine(queue?.running ?? []));
+  const pending = portal(mine(queue?.pending ?? []));
+  const recent = portal(mine(queue?.recent ?? [])).slice(0, 8);
+  const studioJobs = [...mine(queue?.running ?? []), ...mine(queue?.pending ?? [])].filter((x) => x.studio).length;
 
   return (
     <main className="page">
@@ -129,6 +135,12 @@ export default function QueuePage() {
           onChange={choosePod}
           options={[{ value: "", label: "Beide" }, ...pods.map((p) => ({ value: p.id, label: podLabel(p) }))]}
         />
+      )}
+
+      {studioJobs > 0 && (
+        <Link href="/studio" className="card block px-4 py-3 text-sm text-soft">
+          Dazu {studioJobs === 1 ? "1 Job" : `${studioJobs} Jobs`} aus „KI Influencer“ auf {activePod || !multi ? "diesem Pod" : "den Pods"} ›
+        </Link>
       )}
 
       <section className="card space-y-3 p-4">
@@ -202,8 +214,8 @@ export default function QueuePage() {
               activePod
                 ? `Alle Jobs auf dem Pod ${podLabel(activePod)} abbrechen? Der andere Pod läuft weiter.`
                 : multi
-                  ? "Alle Jobs auf BEIDEN Pods abbrechen und die Warteschlangen leeren?"
-                  : "Alle Jobs abbrechen und die Warteschlange leeren?",
+                  ? `Alle Jobs auf BEIDEN Pods abbrechen und die Warteschlangen leeren?${studioJobs ? " Auch die aus „KI Influencer“." : ""}`
+                  : `Alle Jobs abbrechen und die Warteschlange leeren?${studioJobs ? " Auch die aus „KI Influencer“." : ""}`,
             ) && act(activePod ? { action: "clear", pod: activePod.id } : { action: "clear" }, "Abgebrochen.")
           }
         >

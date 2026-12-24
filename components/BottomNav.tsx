@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isStudioPath } from "./StudioSwitch";
 
 const TABS = [
   { href: "/circle", label: "Circle", icon: "👑" },
@@ -17,7 +18,8 @@ const TABS = [
 
 export function BottomNav() {
   const path = usePathname();
-  if (path.startsWith("/login")) return null;
+  // „KI Influencer“ hat eine eigene Leiste (components/studio/StudioNav.tsx)
+  if (path.startsWith("/login") || isStudioPath(path)) return null;
   return (
     <nav
       className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 backdrop-blur"

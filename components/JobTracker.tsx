@@ -31,7 +31,7 @@ export interface Submitted {
  * Zeigt Fortschritt und Ergebnisse der eben abgeschickten Jobs.
  * Live über SSE, zusätzlich alle 2 s Polling als Fallback.
  */
-export function JobTracker({ submitted, onUseSeed, onAgain }: { submitted: Submitted; onUseSeed?: (seed: number) => void; onAgain?: () => void }) {
+export function JobTracker({ submitted, onUseSeed, onAgain, hideFiles }: { submitted: Submitted; onUseSeed?: (seed: number) => void; onAgain?: () => void; /** Ergebnisse zeigt die Seite selbst */ hideFiles?: boolean }) {
   const [results, setResults] = useState<Record<string, JobStatus>>({});
   const [cancelled, setCancelled] = useState(false);
   const doneRef = useRef(new Set<string>());
@@ -121,7 +121,7 @@ export function JobTracker({ submitted, onUseSeed, onAgain }: { submitted: Submi
             {r.error!.message}
           </ErrorBox>
         ))}
-      {files.length > 0 && (
+      {!hideFiles && files.length > 0 && (
         <div className={submitted.kind === "video" ? "space-y-3" : "grid grid-cols-2 gap-2"}>
           {files
             .filter((f) => f.kind !== "audio")

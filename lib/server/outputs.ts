@@ -10,6 +10,7 @@ import { cleanFolder, safeFolderName } from "../builders/common";
 import { freeName } from "../check";
 import { isCutFolder } from "../cut";
 import { isHdFolder } from "../hd";
+import { isStudioFolder } from "../studio";
 import type { ImageSettings } from "../types";
 import { listMedia, resolveOutputFile, resolveOutputFolder } from "./zip";
 
@@ -72,7 +73,7 @@ export async function pruneEmpty(dir: string, root: string) {
   if (dir !== root && !(await fs.readdir(dir).catch(() => ["x"])).length) await fs.rmdir(dir).catch(() => {});
 }
 
-/** Alle Bilder/Videos eines Ordners löschen. folder "" = die ganze Galerie. */
+/** Alle Bilder/Videos eines Ordners löschen. folder "" = die ganze Galerie (ohne den getrennten Bereich „KI Influencer“). */
 export async function deleteFolder(folder: string): Promise<{ deleted: number; failed: string[]; keptFavorites: number }> {
   const { folders: _n, ...r } = await removeFolders([folder]);
   return r;
@@ -88,7 +89,7 @@ export async function deleteFolders(folders: string[]): Promise<{ deleted: numbe
 
 async function removeFolders(folders: string[]) {
   // Unterordner eines ebenfalls gewählten Ordners nicht doppelt behandeln
-  const inside = (s: string, f: string) => !f || s === f || s.startsWith(f + "/");
+  const inside = (s: string, f: string) => (f ? s === f || s.startsWith(f + "/") : !isStudioFolder(s));
   const top = folders.filter((f) => !folders.some((o) => o !== f && inside(f, o)));
   const dirs = top.map((f) => {
     const dir = resolveOutputFolder(f);
@@ -97,9 +98,11 @@ async function removeFolders(folders: string[]) {
   });
   const root = path.resolve(config.outputDir);
   const files: FileRef[] = [];
-  for (const dir of dirs)
-    for (const m of await listMedia(dir))
-      files.push({ filename: path.basename(m.abs), subfolder: path.relative(root, path.dirname(m.abs)).split(path.sep).join("/") });
+  for (const [i, dir] of dirs.entries())
+    for (const m of await listMedia(dir)) {
+      const subfolder = path.relative(root, path.dirname(m.abs)).split(path.sep).join("/");
+      if (inside(subfolder, top[i])) files.push({ filename: path.basename(m.abs), subfolder });
+    }
   // Server-Modus: auch Dateien, die nur auf dem Pod liegen (noch nicht kopiert), ausblenden
   if (serverMode()) {
     try {
@@ -127,7 +130,7 @@ export async function moveFiles(list: FileRef[], folder: string): Promise<{ move
   if (!serverMode()) throw new MoveError("Verschieben geht nur im Server-Modus");
   const target = cleanFolder(folder);
   const dir = target ? resolveOutputFolder(target) : null;
-  if (!target || !dir || isHdFolder(target) || isCutFolder(target)) throw new MoveError("Ungültiger Ordnername");
+  if (!target || !dir || isHdFolder(target) || isCutFolder(target) || isStudioFolder(target)) throw new MoveError("Ungültiger Ordnername");
   await fs.mkdir(dir, { recursive: true });
   const taken = new Set(await fs.readdir(dir).catch(() => [] as string[]));
   const favs = await getFavorites();
@@ -138,7 +141,7 @@ export async function moveFiles(list: FileRef[], folder: string): Promise<{ move
   for (const f of list.slice(0, MAX_FILES)) {
     const src = resolveOutputFile(f.subfolder ?? "", f.filename ?? "");
     const name = `${f.subfolder}/${f.filename}`;
-    if (!src || isHdFolder(f.subfolder) || isCutFolder(f.subfolder)) {
+    if (!src || isHdFolder(f.subfolder) || isCutFolder(f.subfolder) || isStudioFolder(f.subfolder)) {
       failed.push(`${name}: ungültig`);
       continue;
     }
@@ -195,7 +198,7 @@ const wantedFolder = (g.__wantedFolder ??= new Map());
 export async function straySets(): Promise<StraySet[]> {
   if (!serverMode()) return [];
   // Jobs, bei denen der Ordner passt, sind gemerkt – für sie muss niemand mehr auf die Platte sehen
-  const files = await listMirrored((m) => m.kind === "image" && wantedFolder.get(m.promptId) !== "" && !isHdFolder(m.subfolder) && !isCutFolder(m.subfolder));
+  const files = await listMirrored((m) => m.kind === "image" && wantedFolder.get(m.promptId) !== "" && !isHdFolder(m.subfolder) && !isCutFolder(m.subfolder) && !isStudioFolder(m.subfolder));
   const sets = new Map<string, StraySet>();
   for (let i = 0; i < files.length; i += 32) {
     await Promise.all(

@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { loadLocal, saveLocal } from "@/lib/client";
+import { isStudioPath } from "../StudioSwitch";
 import { NotesPanel } from "./NotesPanel";
 
 const KEY = "pf.notes.sidebar";
@@ -31,7 +32,7 @@ export function NotesSidebar() {
     return () => mq.removeEventListener("change", update);
   }, []);
 
-  const hidden = !desktop || path.startsWith("/login") || path.startsWith("/notizen");
+  const hidden = !desktop || path.startsWith("/login") || path.startsWith("/notizen") || isStudioPath(path);
   const shown = !hidden && open;
   const clamp = (w: number) => Math.round(Math.min(Math.max(w, MIN), window.innerWidth * 0.6));
 

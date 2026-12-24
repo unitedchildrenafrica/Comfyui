@@ -222,7 +222,7 @@ async function assertKrea2Ready(s: ImageSettings) {
 }
 
 /** Modelllisten des Pods im aktuellen Kontext (was Bild-Jobs brauchen) */
-async function imageListsHere(): Promise<ModelLists> {
+export async function imageListsHere(): Promise<ModelLists> {
   const [ckpt, lora, vae, up, unet, clip] = await Promise.all(["CheckpointLoaderSimple", "LoraLoader", "VAELoader", "UpscaleModelLoader", "UNETLoader", "CLIPLoader"].map((n) => getNodeInfo(n)));
   if (!ckpt && !unet) throw new ComfyUnavailableError(undefined, "Pod antwortet nicht");
   return {
@@ -510,7 +510,7 @@ async function resubmitGroup(group: JobRecord[], lists: ModelLists, clientId: st
 }
 
 /** Modelllisten des Pods im aktuellen Kontext (nur was Video-Jobs brauchen) */
-async function videoListsHere(): Promise<ModelLists> {
+export async function videoListsHere(): Promise<ModelLists> {
   const [unet, clip, lora] = await Promise.all(["UNETLoader", "CLIPLoader", "LoraLoader"].map((n) => getNodeInfo(n)));
   return { bild: {}, video: { unet: comboValues(unet, "unet_name"), text_encoder: comboValues(clip, "clip_name"), lora: comboValues(lora, "lora_name") } };
 }

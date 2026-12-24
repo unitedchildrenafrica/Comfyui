@@ -5,6 +5,7 @@ import { getLiveState } from "@/lib/server/events";
 import { getHistory, getQueue } from "@/lib/server/history";
 import { badRequest, errorResponse } from "@/lib/server/http";
 import { getJobs } from "@/lib/server/store";
+import { isStudioJob } from "@/lib/studio";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +23,8 @@ export async function GET() {
         kind: j?.kind ?? null,
         batchId: j?.batchId ?? null,
         createdAt: j?.createdAt ?? null,
+        // Bereich „KI Influencer“: die normale Warteschlange zeigt diese Jobs nur als Zahl
+        studio: isStudioJob(j),
       };
     };
     const { finished: _f, errors: _e, durations: _d, ...live } = getLiveState();
@@ -43,6 +46,7 @@ export async function GET() {
       durationMs: h.durationMs ?? getLiveState().durations[h.promptId] ?? null,
       timestamp: h.timestamp,
       batchId: jobs[h.promptId]?.batchId ?? null,
+      studio: isStudioJob(jobs[h.promptId]),
       batchLeft: jobs[h.promptId]?.batchId ? (openPerBatch[jobs[h.promptId].batchId!] ?? 0) : 0,
     }));
     return Response.json({ running: q.running.map(describe), pending: q.pending.map(describe), recent, live });

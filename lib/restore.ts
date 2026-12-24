@@ -45,7 +45,7 @@ export interface RestoreSet {
   models: (ModelNeed & { status: ModelStatus; url?: string })[];
 }
 
-export const jobFolder = (job: JobRecord) => (job.kind === "video" ? (job.hd ? HD_FOLDER : "video") : (job.settings as ImageSettings).folder || job.generator);
+export const jobFolder = (job: JobRecord) => (job.kind === "video" ? (job.hd ? HD_FOLDER : (job.settings as H3Settings).outFolder || "video") : (job.settings as ImageSettings).folder || job.generator);
 
 /** Anima und Krea 2: UNet + Text-Encoder + VAE statt Checkpoint.
  *  Alle Modelle, die ein Job braucht – mit dem Namen, wie er im Job steht */

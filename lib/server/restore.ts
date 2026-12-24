@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { type JobLite, type ModelLists, type ModelStatus, type RestoreSet, dedupeJobs, groupSets, lookup, summarizeJob } from "../restore";
+import { isStudioFolder } from "../studio";
 import type { JobRecord } from "../types";
 import { config } from "./config";
 import { getHistory } from "./history";
@@ -92,7 +93,8 @@ export async function jobSummaries(): Promise<JobLite[]> {
       }),
     );
   }
-  return [...liteCache.values()].map((v) => v.lite).filter((l): l is JobLite => !!l);
+  // „KI Influencer“ ist getrennt und taucht in „Gelöschte Sets neu generieren“ nicht auf
+  return [...liteCache.values()].map((v) => v.lite).filter((l): l is JobLite => !!l && !isStudioFolder(l.folder));
 }
 
 /** Fertig gewordene Jobs: im Server-Modus aus dem Spiegel, sonst unbekannt */

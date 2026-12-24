@@ -1,5 +1,7 @@
 import { promises as fs } from "node:fs";
+import path from "node:path";
 import type { NextRequest } from "next/server";
+import { isStudioFolder } from "@/lib/studio";
 import { config } from "@/lib/server/config";
 import { badRequest } from "@/lib/server/http";
 import { type OutputFile, folderStats, listFolders, listMedia, resolveOutputFile, resolveOutputFolder } from "@/lib/server/zip";
@@ -21,7 +23,8 @@ export async function GET(req: NextRequest) {
   const folder = req.nextUrl.searchParams.get("folder") ?? "";
   const dir = resolveOutputFolder(folder);
   if (!dir) return badRequest("Ungültiger Ordner");
-  const files = await listMedia(dir);
+  // „Alles“ meint die Galerie – der Bereich „KI Influencer“ ist getrennt
+  const files = (await listMedia(dir)).filter((f) => folder.split("/").some(Boolean) || !isStudioFolder(f.rel.split(path.sep).slice(0, -1).join("/")));
 
   if (req.nextUrl.searchParams.get("info")) {
     return Response.json({ files: files.length, bytes: files.reduce((s, f) => s + f.size, 0), outputDir: config.outputDir });

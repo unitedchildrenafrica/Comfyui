@@ -48,7 +48,8 @@ async function onPod(filename: string): Promise<boolean> {
   return res.ok;
 }
 
-async function reupload(filename: string, data: Buffer) {
+/** Datei in den input-Ordner des Pods im aktuellen Kontext legen (überschreibt) */
+export async function uploadInput(filename: string, data: Buffer) {
   const { name, subfolder } = split(filename);
   const form = new FormData();
   form.append("image", new Blob([new Uint8Array(data)]), name);
@@ -74,7 +75,7 @@ export async function ensureRefsOnPod(refs: H3Ref[]): Promise<{ restored: string
       missing.push(filename);
       continue;
     }
-    await reupload(filename, data);
+    await uploadInput(filename, data);
     restored.push(filename);
   }
   if (missing.length) {

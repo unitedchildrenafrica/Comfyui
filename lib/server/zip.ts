@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { isStudioFolder } from "../studio";
 import { config } from "./config";
 
 const MEDIA = /\.(png|jpe?g|webp|gif|mp4|webm|mov|mkv|wav|mp3|flac)$/i;
@@ -45,11 +46,12 @@ export async function listMedia(dir: string): Promise<OutputFile[]> {
   return out.sort((a, b) => a.rel.localeCompare(b.rel));
 }
 
-/** Dateien/Größe je Ordner (inkl. Unterordner) – ein Durchgang über den ganzen Ausgabeordner. */
+/** Dateien/Größe je Ordner (inkl. Unterordner) – ein Durchgang über den ganzen Ausgabeordner. Ohne „KI Influencer“. */
 export async function folderStats(): Promise<Record<string, { files: number; bytes: number }>> {
   const stats: Record<string, { files: number; bytes: number }> = {};
   for (const f of await listMedia(path.resolve(config.outputDir))) {
     const parts = f.rel.split(path.sep).slice(0, -1);
+    if (isStudioFolder(parts.join("/"))) continue;
     for (let i = 1; i <= parts.length; i++) {
       const s = (stats[parts.slice(0, i).join("/")] ??= { files: 0, bytes: 0 });
       s.files++;
@@ -59,7 +61,7 @@ export async function folderStats(): Promise<Record<string, { files: number; byt
   return stats;
 }
 
-/** Ordner im Ausgabeordner (bis zwei Ebenen tief), z. B. "wai", "video/2026-10-28". */
+/** Ordner im Ausgabeordner (bis zwei Ebenen tief), z. B. "wai", "video/2026-10-28". Ohne „KI Influencer“. */
 export async function listFolders(): Promise<string[]> {
   const root = path.resolve(config.outputDir);
   const out: string[] = [];
@@ -73,6 +75,7 @@ export async function listFolders(): Promise<string[]> {
     for (const e of entries) {
       if (!e.isDirectory() || e.name.startsWith(".") || !SEGMENT.test(e.name)) continue;
       const abs = path.join(d, e.name);
+      if (isStudioFolder(path.relative(root, abs))) continue;
       out.push(path.relative(root, abs));
       if (depth < 2) await walk(abs, depth + 1);
     }

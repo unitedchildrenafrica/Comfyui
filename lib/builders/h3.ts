@@ -3,7 +3,7 @@ import template from "@/workflows/MiniMaxH3WF.json";
 import { buildH3Prompt, safeClipName } from "../h3prompt";
 import { audioCutSeconds, cutAudio } from "../h3refs";
 import type { H3Settings } from "../types";
-import { type ApiWorkflow, assertValid, clone, node, removeNodes } from "./common";
+import { type ApiWorkflow, assertValid, cleanFolder, clone, node, removeNodes } from "./common";
 
 export interface H3JobInput {
   settings: H3Settings;
@@ -203,7 +203,7 @@ export function buildWorkflow({ settings: input, seed, folder, hires: hiresIn }:
   // Clip-Name als Dateiname (der Video-Node hängt _00001, _00002 … an), Ordner bleibt nach Datum
   const clip = safeClipName(s.clipName ?? "");
   // „Bild animieren“ (H3) legt seine Clips neben die Wan-Animationen
-  const out = folder || (s.animate ? "animieren" : "");
+  const out = folder || cleanFolder(s.outFolder ?? "") || (s.animate ? "animieren" : "");
   if (clip || out) node(wf, "2568").inputs.filename_prefix = `${out || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
   if (s.gif) {
     // GIF wie bei Wan über VideoHelperSuite. Quelle sind die Bilder vor RIFE (ein GIF mit 48 fps spielen

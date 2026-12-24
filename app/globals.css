@@ -76,6 +76,14 @@ body {
   bottom: calc(3.75rem + env(safe-area-inset-bottom));
 }
 
+/* Kopfleiste mit dem Umschalter „KI Influencer“: sie hält den Abstand zur Notch, die Seite darunter nicht noch einmal */
+.top-switch {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+.top-switch ~ .page {
+  padding-top: 0.5rem;
+}
+
 /* Schnitt-Timeline: waagerecht scrollen ohne sichtbaren Balken */
 .no-scrollbar {
   scrollbar-width: none;
