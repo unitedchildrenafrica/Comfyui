@@ -4,6 +4,7 @@ Mobile Web-App (Next.js) für ComfyUI. Läuft direkt auf dem GPU-Pod (Vast.ai / 
 
 - **Bild:** WAI / Pony / Anima / Krea 2 Turbo, bedient wie TensorHub Text2Img, Einzel- und Batch-Prompts (200+ Blöcke, alle sofort serverseitig in der Queue)
 - **Video:** MiniMax H3 (DaSiWa-Director), Prompt-Blöcke, Referenzbilder und Audio
+- **KI Influencer** (Knopf oben rechts): eigener, getrennter Bereich mit Figuren, Reel-Maker, Personentausch, Posts, Kalender und Auswertung – siehe [`docs/studio/ARCHITEKTUR.md`](docs/studio/ARCHITEKTUR.md)
 - **Warteschlange, Galerie, Einstellungen**, Login mit einem Passwort, als PWA installierbar
 
 Die Bauanleitung (Spezifikation) steht in [`CLAUDE.md`](CLAUDE.md).

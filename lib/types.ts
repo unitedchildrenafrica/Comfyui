@@ -153,7 +153,7 @@ export interface H3Settings {
   refPick?: string[];
   /** Clip-Name für die Datei (z. B. „Clip 35“ → Clip_35_00001.mp4), leer = Datum/Uhrzeit */
   clipName?: string;
-  /** Oberster Ausgabeordner statt „video“ – z. B. „influencer/jade/reels“ (Bereich „KI Influencer“) */
+  /** Oberster Ausgabeordner statt „video“ – z. B. „ki-influencer/jade/reels“ (Bereich „KI Influencer“) */
   outFolder?: string;
   /**
    * Bild-Modus (Thumbnails): gleiche Refs und Prompts, aber H3 rechnet nur den kürzesten Take

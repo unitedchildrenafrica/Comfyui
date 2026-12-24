@@ -17,16 +17,17 @@ import {
   startImages,
   startVideo,
 } from "@/lib/server/studio";
+import { clearStats, getPosts, getStats, importStats, removePost, savePost } from "@/lib/server/studioPosts";
 import { BatchParseError, PreflightError } from "@/lib/server/submit";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/** GET /api/studio → { figures, reels, verdicts, settings } */
+/** GET /api/studio → { figures, reels, verdicts, settings, posts, stats } */
 export async function GET() {
   try {
-    const [figures, reels, verdicts, settings] = await Promise.all([getFigures(), getReels(), getVerdicts(), getStudioSettings()]);
-    return Response.json({ figures, reels, verdicts, settings });
+    const [figures, reels, verdicts, settings, posts, stats] = await Promise.all([getFigures(), getReels(), getVerdicts(), getStudioSettings(), getPosts(), getStats()]);
+    return Response.json({ figures, reels, verdicts, settings, posts, stats });
   } catch (err) {
     return errorResponse(err);
   }
@@ -38,6 +39,7 @@ export async function GET() {
  *  reel { id?, draft } · reel-delete { id } · start { id, file | null }
  *  images { id, count } · video { id, useCamera? }
  *  verdict { file, verdict | null } · delete { files } · settings { settings }
+ *  post { post } · post-delete { id } · stats { figureId, csv } · stats-clear { figureId }
  */
 export async function POST(req: NextRequest) {
   try {
@@ -66,6 +68,15 @@ export async function POST(req: NextRequest) {
         return Response.json(await removeStudioFiles(b.files));
       case "settings":
         return Response.json({ settings: await saveStudioSettings(b.settings ?? {}) });
+      case "post":
+        return Response.json({ post: await savePost(b.post ?? {}) });
+      case "post-delete":
+        await removePost(id);
+        return Response.json({ ok: true });
+      case "stats":
+        return Response.json(await importStats(String(b.figureId ?? ""), String(b.csv ?? "")));
+      case "stats-clear":
+        return Response.json({ stats: await clearStats(String(b.figureId ?? "")) });
       default:
         return badRequest("Unbekannte Aktion");
     }

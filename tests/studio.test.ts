@@ -5,7 +5,9 @@ import {
   BUILTIN_FIGURES,
   REEL_MAX_SECONDS,
   STUDIO_FOLDER,
+  SWAP_MAX_SECONDS,
   type ReelDraft,
+  type SwapSource,
   cleanDraft,
   cleanFigure,
   defaultDraft,
@@ -146,6 +148,54 @@ describe("Studio: Prompt-Prüfung", () => {
     expect(warnings(draft({ action: "slow zoom in while she sways" }))).toEqual(expect.arrayContaining(["camera", "motion"]));
     expect(warnings(draft({ outfit: "a coat and high heels" }))).toContain("framing");
     expect(warnings(draft({ action: "she holds a can with a logo" }))).toContain("lettering");
+  });
+});
+
+describe("Studio: Personentausch", () => {
+  const source: SwapSource = { video: "gehen.mp4", duration: 12, from: 3, person: "the woman in the red jacket", origin: "self", originNote: "", landscape: false };
+  const swap = (over: Partial<SwapSource> = {}, d: Partial<ReelDraft> = {}) => draft({ place: "", line: "", swap: { ...source, ...over }, ...d });
+
+  it("Herkunft, Video und Zielperson sind Pflicht, Ort und Satz nicht", () => {
+    expect(errors(swap())).toEqual([]);
+    expect(errors(swap({ origin: "" }))).toEqual(["origin"]);
+    expect(errors(swap({ video: "", person: " " }))).toEqual(["video", "person"]);
+    expect(errors(swap({}, { outfit: "" }))).toEqual(["outfit"]);
+  });
+  it("Lizenz und Einwilligung brauchen einen Vermerk, selbst gedreht nicht", () => {
+    expect(errors(swap({ origin: "licensed" }))).toEqual(["origin"]);
+    expect(errors(swap({ origin: "consent", originNote: "Chat vom 3.12." }))).toEqual([]);
+  });
+  it("nur Erwachsene, keine Nacktheit", () => {
+    expect(errors(swap({ person: "the teen girl on the left" }))).toContain("age");
+    expect(errors(swap({ person: "the topless man" }))).toContain("explicit");
+  });
+  it("höchstens 5 Sekunden, Unbekanntes in der Herkunft zählt als fehlend", () => {
+    const d = cleanDraft({ ...swap(), seconds: 15, swap: { ...source, origin: "geklaut" as never } });
+    expect(d.seconds).toBe(SWAP_MAX_SECONDS);
+    expect(d.swap!.origin).toBe("");
+    expect(cleanDraft(draft()).swap).toBeNull();
+  });
+  it("Startbild zeigt die Figur vor neutralem Hintergrund", () => {
+    const p = reelImagePrompt(jade, swap());
+    expect(p).toMatch(/plain light grey/);
+    expect(p).toContain("j4demori");
+    expect(p).not.toContain("selfie");
+  });
+  it("Video: REF2VA mit Bild und Video-Ausschnitt ohne Originalton, nur die Tausch-LoRA mit 1.0", () => {
+    const s = reelVideoSettings(jade, cleanDraft({ ...swap(), seconds: 5 }), { image: "jade.png" });
+    expect(s.mode).toBe("REF2VA");
+    expect(s.refs).toEqual([{ kind: "image", filename: "jade.png" }, { kind: "video", filename: "gehen.mp4", trimStart: 3, trimEnd: 8, mediaMode: "video" }]);
+    expect(s.loras).toEqual([{ name: "h3_character_swap.safetensors", strength: 1, enabled: true }]);
+    expect(s.duration).toBe(5);
+    expect(s.fullPrompt).toContain("Replace only the woman in the red jacket in <Video 1> with the character in <Picture 1>.");
+    expect(s.fullPrompt).toMatch(/non_diegetic_music:\s*N\/A/);
+    const wide = reelVideoSettings(jade, swap({ landscape: true }), { image: "jade.png" });
+    expect([wide.width, wide.height]).toEqual([1344, 768]);
+  });
+  it("kürzt auf das, was vom Video übrig ist", () => {
+    const s = reelVideoSettings(jade, swap({ duration: 6, from: 3 }), { image: "a.png" });
+    expect(s.duration).toBe(3);
+    expect(errors(swap({ duration: 4, from: 3 }))).toEqual(["video"]);
   });
 });
 

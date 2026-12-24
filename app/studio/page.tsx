@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { studioMedia, studioPost, useStudio, type StudioMedia } from "@/components/studio/useStudio";
 import { ComfyDown, ErrorBox, Segmented, Select } from "@/components/ui";
 import { type ApiError, viewUrl } from "@/lib/client";
-import { STUDIO_FOLDER, type Verdict, fileKey, postText } from "@/lib/studio";
+import { STUDIO_FOLDER, type Verdict, clipKey, postText } from "@/lib/studio";
 
 type Filter = "open" | "keep" | "fav" | "drop";
 const FILTERS: { value: Filter; label: string }[] = [
@@ -26,7 +26,7 @@ const VERDICT_BUTTONS: { value: Verdict; label: string }[] = [
   { value: "fav", label: "Favorit" },
 ];
 
-/** „influencer/jade/reels/…“ → „jade“ */
+/** „ki-influencer/jade/reels/…“ → „jade“ */
 const figureOf = (f: { subfolder: string }) => f.subfolder.split("/")[1] ?? "";
 const isReel = (f: { subfolder: string }) => f.subfolder.split("/")[2] === "reels";
 
@@ -53,18 +53,18 @@ export default function ReelsPage() {
     loadMedia();
   }, [loadMedia]);
 
-  const verdictOf = useCallback((f: StudioMedia): Filter => data?.verdicts[fileKey(f)] ?? "open", [data]);
+  const verdictOf = useCallback((f: StudioMedia): Filter => data?.verdicts[clipKey(f)] ?? "open", [data]);
   const ofFigure = useMemo(() => (items ?? []).filter((i) => !figure || figureOf(i) === figure), [items, figure]);
   const shown = useMemo(() => ofFigure.filter((i) => verdictOf(i) === filter), [ofFigure, verdictOf, filter]);
   const count = (f: Filter) => ofFigure.filter((i) => verdictOf(i) === f).length;
 
   // Im Vollbild gilt die Reihenfolge der ganzen Figur – sonst spränge die Ansicht nach jeder Bewertung weg
-  const current = open ? ofFigure.find((i) => fileKey(i) === open) : undefined;
+  const current = open ? ofFigure.find((i) => clipKey(i) === open) : undefined;
   const step = (d: number) => {
-    const i = ofFigure.findIndex((x) => fileKey(x) === open);
+    const i = ofFigure.findIndex((x) => clipKey(x) === open);
     const next = ofFigure[i + d];
     if (next) {
-      setOpen(fileKey(next));
+      setOpen(clipKey(next));
       setCopied(false);
     }
   };
@@ -81,9 +81,9 @@ export default function ReelsPage() {
 
   const rate = async (f: StudioMedia, v: Verdict) => {
     setActionError(null);
-    const verdict = data?.verdicts[fileKey(f)] === v ? null : v;
+    const verdict = data?.verdicts[clipKey(f)] === v ? null : v;
     try {
-      const r = await studioPost<{ verdicts: Record<string, Verdict> }>({ action: "verdict", file: { filename: f.filename, subfolder: f.subfolder }, verdict });
+      const r = await studioPost<{ verdicts: Record<string, Verdict> }>({ action: "verdict", file: { filename: f.filename, subfolder: f.subfolder, promptId: f.promptId }, verdict });
       setData((d) => d && { ...d, verdicts: r.verdicts });
     } catch (err) {
       setActionError((err as Error).message);
@@ -94,7 +94,7 @@ export default function ReelsPage() {
     if (!window.confirm(`${shown.length} aussortierte Reels endgültig löschen?`)) return;
     setActionError(null);
     try {
-      const r = await studioPost<{ failed: string[] }>({ action: "delete", files: shown.map((f) => ({ filename: f.filename, subfolder: f.subfolder })) });
+      const r = await studioPost<{ failed: string[] }>({ action: "delete", files: shown.map((f) => ({ filename: f.filename, subfolder: f.subfolder, promptId: f.promptId })) });
       if (r.failed.length) setActionError(`Nicht gelöscht: ${r.failed.join(", ")}`);
       await Promise.all([load(), loadMedia()]);
     } catch (err) {
@@ -137,7 +137,7 @@ export default function ReelsPage() {
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {shown.map((f) => (
-          <button key={fileKey(f)} type="button" onClick={() => setOpen(fileKey(f))} className="relative aspect-[9/16] overflow-hidden rounded-xl bg-black" aria-label={`${nameOf(figureOf(f))}: ${f.filename} abspielen`}>
+          <button key={clipKey(f)} type="button" onClick={() => setOpen(clipKey(f))} className="relative aspect-[9/16] overflow-hidden rounded-xl bg-black" aria-label={`${nameOf(figureOf(f))}: ${f.filename} abspielen`}>
             <video src={viewUrl(f) + "#t=0.1"} muted playsInline preload="metadata" className="h-full w-full object-cover" />
             <span className="absolute inset-x-0 bottom-0 truncate bg-black/65 px-2 py-1.5 text-left text-xs text-white">
               {nameOf(figureOf(f))} · {data?.reels.find((r) => r.videoJobs.includes(f.promptId))?.draft.title || f.filename}
@@ -177,7 +177,7 @@ export default function ReelsPage() {
             </button>
           </div>
           <div className="flex min-h-0 flex-1 items-center justify-center">
-            <video key={fileKey(current)} src={viewUrl(current)} controls playsInline autoPlay loop className="max-h-full max-w-full" />
+            <video key={clipKey(current)} src={viewUrl(current)} controls playsInline autoPlay loop className="max-h-full max-w-full" />
           </div>
           <div className="mx-auto w-full max-w-2xl space-y-2 p-3">
             {actionError && <ErrorBox>{actionError}</ErrorBox>}
@@ -191,19 +191,22 @@ export default function ReelsPage() {
                 );
               })}
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              <a className="btn btn-ghost px-2" href={viewUrl(current, { download: "1" })}>
+            <div className="grid grid-cols-2 gap-2 min-[360px]:grid-cols-4 [&>*]:text-sm">
+              <a className="btn btn-ghost px-1" href={viewUrl(current, { download: "1" })}>
                 Download
               </a>
-              <button type="button" className="btn btn-ghost px-2" onClick={copy} disabled={!reel?.draft.caption}>
+              <button type="button" className="btn btn-ghost px-1" onClick={copy} disabled={!reel?.draft.caption}>
                 {copied ? "Kopiert" : "Caption"}
               </button>
+              <Link className="btn btn-ghost px-1" href={`/studio/posts?${new URLSearchParams({ folder: current.subfolder, name: current.filename, job: current.promptId })}`}>
+                Post
+              </Link>
               {reel ? (
-                <Link className="btn btn-ghost px-2" href={`/studio/neu?id=${reel.id}`}>
+                <Link className="btn btn-ghost px-1" href={`/studio/neu?id=${reel.id}`}>
                   Bearbeiten
                 </Link>
               ) : (
-                <span className="btn btn-ghost px-2 opacity-40">Bearbeiten</span>
+                <span className="btn btn-ghost px-1 opacity-40">Bearbeiten</span>
               )}
             </div>
           </div>

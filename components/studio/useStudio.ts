@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/client";
+import type { Post } from "@/lib/studioPosts";
+import type { StatRow } from "@/lib/studioStats";
 import type { Figure, Reel, StudioFile, Verdict } from "@/lib/studio";
 
 export interface StudioData {
@@ -9,6 +11,8 @@ export interface StudioData {
   reels: Reel[];
   verdicts: Record<string, Verdict>;
   settings: { cameraVideo: string };
+  posts: Post[];
+  stats: StatRow[];
 }
 
 export interface StudioMedia extends StudioFile {

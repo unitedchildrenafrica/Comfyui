@@ -9,7 +9,7 @@ import { buildH3Prompt } from "./h3prompt";
 import type { H3Ref, H3Settings, ImageSettings, JobRecord } from "./types";
 
 /** Oberster Ausgabeordner des Studios – taucht in Galerie, ZIP und „Alles löschen“ des Portals nicht auf */
-export const STUDIO_FOLDER = "influencer";
+export const STUDIO_FOLDER = "ki-influencer";
 export const isStudioFolder = (subfolder: string) => subfolder === STUDIO_FOLDER || subfolder.startsWith(`${STUDIO_FOLDER}/`);
 
 /** Job aus diesem Bereich? (erkannt am Ausgabeordner in den Job-Einstellungen) */
@@ -35,6 +35,12 @@ export const REEL_VIDEO_LORAS = [
   { file: "h3_realism_slider.safetensors", strength: 1 },
 ];
 const VIDEO_TRIGGER = "r34l1sm";
+
+/** Personentausch: länger als 5 s driftet das Ergebnis weg */
+export const SWAP_MIN_SECONDS = 2;
+export const SWAP_MAX_SECONDS = 5;
+/** Dateiname beginnt so; die Veröffentlichung hängt noch eine Kennung an (…_pro4500_1000) */
+export const SWAP_LORA = "h3_character_swap";
 
 // --- Figuren ---------------------------------------------------------------------------
 
@@ -144,6 +150,29 @@ export const figureText = (f: Pick<Figure, "age" | "look">) => `${Math.max(MIN_A
 
 // --- Reel-Entwurf ------------------------------------------------------------------------
 
+export type SwapOrigin = "self" | "licensed" | "consent";
+export const SWAP_ORIGINS: { value: SwapOrigin; label: string }[] = [
+  { value: "self", label: "Selbst gedreht" },
+  { value: "licensed", label: "Lizenziert" },
+  { value: "consent", label: "Mit Einwilligung" },
+];
+
+/** Personentausch: eigenes Video, in dem eine Person durch die Figur ersetzt wird */
+export interface SwapSource {
+  /** Dateiname im input-Ordner */
+  video: string;
+  /** Länge der Datei in Sekunden, 0 = unbekannt */
+  duration: number;
+  /** ab dieser Sekunde */
+  from: number;
+  /** Wer ersetzt wird (englisch), z. B. „the woman in the red jacket“ */
+  person: string;
+  origin: SwapOrigin | "";
+  /** Nachweis: Lizenz, Quelle oder wer wann zugestimmt hat */
+  originNote: string;
+  landscape: boolean;
+}
+
 export interface ReelDraft {
   figureId: string;
   /** Arbeitstitel (Dateiname) */
@@ -164,6 +193,8 @@ export interface ReelDraft {
   hashtags: string;
   /** Text, der im Bild stehen soll (wird beim Schneiden gesetzt, nicht gerendert) */
   overlay: string;
+  /** gesetzt = Personentausch statt neuem Reel */
+  swap: SwapSource | null;
 }
 
 export const defaultDraft = (figureId: string): ReelDraft => ({
@@ -182,10 +213,27 @@ export const defaultDraft = (figureId: string): ReelDraft => ({
   caption: "",
   hashtags: "",
   overlay: "",
+  swap: null,
 });
+
+export const emptySwap = (): SwapSource => ({ video: "", duration: 0, from: 0, person: "", origin: "", originNote: "", landscape: false });
+
+const cleanSwap = (s: Partial<SwapSource>): SwapSource => ({
+  video: text(s.video, 300),
+  duration: clamp(s.duration, 0, 36000, 0),
+  from: clamp(s.from, 0, 36000, 0),
+  person: text(s.person, 200),
+  origin: SWAP_ORIGINS.some((o) => o.value === s.origin) ? s.origin! : "",
+  originNote: text(s.originNote, 300),
+  landscape: s.landscape === true,
+});
+
+/** So viele Sekunden des Videos werden getauscht */
+export const swapSeconds = (s: SwapSource, wanted: number) => Math.max(0, Math.min(SWAP_MAX_SECONDS, wanted, s.duration > 0 ? Math.floor((s.duration - s.from) * 10) / 10 : SWAP_MAX_SECONDS));
 
 export function cleanDraft(input: Partial<ReelDraft>): ReelDraft {
   const d = defaultDraft(studioSlug(text(input.figureId, 60)));
+  const swap = input.swap ? cleanSwap(input.swap) : null;
   return {
     figureId: d.figureId,
     title: text(input.title, 60),
@@ -197,11 +245,12 @@ export function cleanDraft(input: Partial<ReelDraft>): ReelDraft {
     speak: input.speak !== false,
     line: text(input.line, 400),
     sound: text(input.sound, 300) || d.sound,
-    seconds: Math.round(clamp(input.seconds, REEL_MIN_SECONDS, REEL_MAX_SECONDS, d.seconds)),
+    seconds: Math.round(swap ? clamp(input.seconds, SWAP_MIN_SECONDS, SWAP_MAX_SECONDS, SWAP_MAX_SECONDS) : clamp(input.seconds, REEL_MIN_SECONDS, REEL_MAX_SECONDS, d.seconds)),
     seed: input.seed === null || input.seed === undefined || !Number.isFinite(Number(input.seed)) ? null : Math.abs(Math.round(Number(input.seed))),
     caption: typeof input.caption === "string" ? input.caption.trim().slice(0, 2200) : "",
     hashtags: text(input.hashtags, 300),
     overlay: text(input.overlay, 120),
+    swap,
   };
 }
 
@@ -210,7 +259,7 @@ export function cleanDraft(input: Partial<ReelDraft>): ReelDraft {
 export interface ReelProblem {
   /** error = startet nicht, warn = nur Hinweis */
   level: "error" | "warn";
-  code: "place" | "outfit" | "line" | "explicit" | "age" | "words" | "camera" | "motion" | "framing" | "lettering" | "tags";
+  code: "place" | "outfit" | "line" | "explicit" | "age" | "words" | "camera" | "motion" | "framing" | "lettering" | "tags" | "video" | "person" | "origin";
   message: string;
 }
 
@@ -232,18 +281,28 @@ const LETTERING = /\b(logos?|labels?|brand(?:ed|s)?|lettering|slogan|text on|pri
 export function reelProblems(figure: Pick<Figure, "look">, d: ReelDraft): ReelProblem[] {
   const out: ReelProblem[] = [];
   const add = (level: ReelProblem["level"], code: ReelProblem["code"], message: string) => out.push({ level, code, message });
-  const line = d.speak ? d.line : "";
-  const visual = [figure.look, d.place, d.outfit, d.mood, d.light, d.action].join(" · ");
+  const swap = d.swap;
+  const line = d.speak && !swap ? d.line : "";
+  // Beim Tausch kommen Ort, Licht und Bewegung aus dem Video – nur Outfit und Zielperson zählen
+  const visual = (swap ? [figure.look, d.outfit, swap.person] : [figure.look, d.place, d.outfit, d.mood, d.light, d.action]).join(" · ");
   const hit = (re: RegExp, s: string) => s.match(re)?.[0];
 
-  if (!d.place.trim()) add("error", "place", "Ort fehlt");
+  if (swap) {
+    if (!swap.video) add("error", "video", "Video fehlt");
+    else if (swapSeconds(swap, SWAP_MAX_SECONDS) < SWAP_MIN_SECONDS) add("error", "video", `Ab diesem Start bleiben keine ${SWAP_MIN_SECONDS} Sekunden Video übrig`);
+    if (!swap.person.trim()) add("error", "person", "Angabe fehlt, wer ersetzt wird");
+    if (!swap.origin) add("error", "origin", "Herkunft des Videos fehlt");
+    else if (swap.origin !== "self" && !swap.originNote.trim()) add("error", "origin", swap.origin === "licensed" ? "Nachweis fehlt: Lizenz oder Quelle" : "Nachweis fehlt: wer wann zugestimmt hat");
+  } else if (!d.place.trim()) add("error", "place", "Ort fehlt");
   if (!d.outfit.trim()) add("error", "outfit", "Outfit fehlt");
-  if (d.speak && !d.line.trim()) add("error", "line", "Satz fehlt – oder „Spricht“ ausschalten");
+  if (!swap && d.speak && !d.line.trim()) add("error", "line", "Satz fehlt – oder „Spricht“ ausschalten");
 
   const explicit = hit(EXPLICIT, `${visual} · ${line}`);
   if (explicit) add("error", "explicit", `„${explicit}“: Nacktheit und Sexuelles sind hier gesperrt`);
   const young = hit(YOUNG_LOOK, visual) ?? hit(YOUNG_LINE, line);
   if (young) add("error", "age", `„${young}“: Die Figuren sind eindeutig erwachsen, das passt nicht`);
+
+  if (swap) return out;
 
   const words = spokenWords(line);
   if (words > maxWords(d.seconds)) add("warn", "words", `${words} Wörter in ${d.seconds} s – höchstens etwa ${maxWords(d.seconds)}, sonst wirkt es gehetzt`);
@@ -266,6 +325,12 @@ export const reelErrors = (figure: Pick<Figure, "look">, d: ReelDraft) => reelPr
 const end = (s: string) => s.trim().replace(/[.,;\s]+$/, "");
 
 export function reelImagePrompt(f: Figure, d: ReelDraft): string {
+  // Tausch: ruhiges Referenzbild, damit H3 nur die Figur übernimmt und keinen Hintergrund
+  if (d.swap)
+    return (
+      `inline-skin-lora, detailed skin texture. r3alism, an amateur smartphone photo of ${f.trigger}, a ${end(figureText(f))}, ` +
+      `wearing ${end(d.outfit)}, standing relaxed in front of a plain light grey wall, facing the camera, arms at her sides, calm neutral expression, framed from the thighs up, soft even daylight.`
+    );
   return (
     `inline-skin-lora, detailed skin texture. r3alism, an amateur smartphone snapshot of ${f.trigger}, a ${end(figureText(f))}, ` +
     `wearing ${end(d.outfit)}, ${end(d.place)}, front camera selfie with outstretched arm from slightly above, slightly tilted phone, ` +
@@ -273,7 +338,7 @@ export function reelImagePrompt(f: Figure, d: ReelDraft): string {
   );
 }
 
-export const reelName = (d: Pick<ReelDraft, "title" | "place">) => studioSlug(d.title || d.place).slice(0, 40) || "reel";
+export const reelName = (d: Pick<ReelDraft, "title" | "place" | "swap">) => studioSlug(d.title || d.place).slice(0, 40) || (d.swap ? "tausch" : "reel");
 export const startImageFolder = (figureId: string) => `${STUDIO_FOLDER}/${figureId}/startbilder`;
 export const reelFolder = (figureId: string) => `${STUDIO_FOLDER}/${figureId}/reels`;
 
@@ -296,7 +361,20 @@ export function reelImageSettings(f: Figure, d: ReelDraft, count: number): Image
   };
 }
 
+/** Tausch: Zielperson benennen, alles andere ausdrücklich behalten – die LoRA hat kein Trigger-Wort */
+export const swapVideoPrompt = (d: ReelDraft): string =>
+  [
+    `Replace only ${end(d.swap?.person || "the main person")} in <Video 1> with the character in <Picture 1>. ` +
+      "Take face, hair, skin and outfit of the character from <Picture 1>. " +
+      "Leave camera, place, light, objects and everyone else as they are in <Video 1>. " +
+      "The character has the same position, size, pose and movement as the person she replaces. " +
+      "The plain wall from <Picture 1> does not appear.",
+    `overall_soundscape: ${end(d.sound)}. no dialogue, no speech, no voices.`,
+    "non_diegetic_music: N/A",
+  ].join("\n\n");
+
 export function reelVideoPrompt(f: Figure, d: ReelDraft, opts: { cameraRef: boolean }): string {
+  if (d.swap) return swapVideoPrompt(d);
   const line = end(d.line.replace(/<\/?d>|\(S\d\)|\[English\]/gi, " ").replace(/\s+/g, " "));
   const closing = /[?!]$/.test(line) ? line : `${line}.`;
   const speakEnd = d.seconds - REEL_QUIET_SECONDS;
@@ -327,22 +405,26 @@ export function reelVideoPrompt(f: Figure, d: ReelDraft, opts: { cameraRef: bool
 }
 
 export function reelVideoSettings(f: Figure, d: ReelDraft, src: { image: string; cameraVideo?: string }): H3Settings {
-  const cameraRef = !!src.cameraVideo;
+  const { swap } = d;
+  const cameraRef = !!src.cameraVideo && !swap;
   const refs: H3Ref[] = [{ kind: "image", filename: src.image }];
-  if (src.cameraVideo) refs.push({ kind: "video", filename: src.cameraVideo, trimEnd: CAMERA_REF_SECONDS, mediaMode: "video" });
+  const seconds = swap ? swapSeconds(swap, d.seconds) : Math.min(REEL_MAX_SECONDS, d.seconds);
+  // Ton des Originals nie mitnehmen: Stimmen echter Personen haben hier nichts verloren
+  if (swap) refs.push({ kind: "video", filename: swap.video, ...(swap.from ? { trimStart: swap.from } : {}), trimEnd: Math.round((swap.from + seconds) * 10) / 10, mediaMode: "video" });
+  else if (src.cameraVideo) refs.push({ kind: "video", filename: src.cameraVideo, trimEnd: CAMERA_REF_SECONDS, mediaMode: "video" });
   return {
     ...defaultH3Settings(),
-    mode: cameraRef ? "REF2VA" : "I2VA",
-    duration: Math.min(REEL_MAX_SECONDS, d.seconds),
-    width: REEL_WIDTH,
-    height: REEL_HEIGHT,
+    mode: cameraRef || swap ? "REF2VA" : "I2VA",
+    duration: seconds,
+    width: swap?.landscape ? REEL_HEIGHT : REEL_WIDTH,
+    height: swap?.landscape ? REEL_WIDTH : REEL_HEIGHT,
     frameRate: REEL_FPS,
     interpolation: false,
     seed: d.seed,
-    loras: REEL_VIDEO_LORAS.map((l) => ({ name: l.file, strength: l.strength, enabled: true })),
+    loras: (swap ? [{ file: `${SWAP_LORA}.safetensors`, strength: 1 }] : REEL_VIDEO_LORAS).map((l) => ({ name: l.file, strength: l.strength, enabled: true })),
     promptInput: "full",
     fullPrompt: reelVideoPrompt(f, d, { cameraRef }),
-    noDialogue: !d.speak,
+    noDialogue: !d.speak || !!swap,
     refs,
     clipName: reelName(d),
     outFolder: reelFolder(f.id),
@@ -354,6 +436,8 @@ export function reelVideoSettings(f: Figure, d: ReelDraft, src: { image: string;
 export interface StudioFile {
   filename: string;
   subfolder: string;
+  /** Job der Datei: Ein neuer Pod zählt wieder ab 00001, der Name allein ist nicht eindeutig */
+  promptId?: string;
 }
 
 export interface Reel {
@@ -369,7 +453,10 @@ export interface Reel {
 
 export type Verdict = "keep" | "fav" | "drop";
 export const VERDICTS: Verdict[] = ["keep", "fav", "drop"];
-export const fileKey = (f: StudioFile) => `${f.subfolder}/${f.filename}`;
+export const fileKey = (f: StudioFile) => `${f.promptId || f.subfolder}/${f.filename}`;
+/** Ein Video-Job = ein Clip. Die Job-ID bleibt, auch wenn die Kopie auf dem Server umbenannt wird. */
+export const clipKey = (f: StudioFile) => f.promptId || `${f.subfolder}/${f.filename}`;
+export const cleanPromptId = (v: unknown) => (typeof v === "string" && /^[\w-]{1,80}$/.test(v) ? v : undefined);
 
 /** Caption zum Kopieren: Text, KI-Hinweis, Hashtags */
 export function postText(d: Pick<ReelDraft, "caption" | "hashtags">): string {

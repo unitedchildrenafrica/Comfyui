@@ -3,6 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import {
   BUILTIN_FIGURES,
+  SWAP_LORA,
   type Figure,
   type Reel,
   type ReelDraft,
@@ -11,6 +12,8 @@ import {
   type Verdict,
   cleanDraft,
   cleanFigure,
+  cleanPromptId,
+  clipKey,
   fileKey,
   isStudioFolder,
   reelErrors,
@@ -18,10 +21,13 @@ import {
   reelVideoSettings,
   startImageFolder,
 } from "../studio";
+import type { Post } from "../studioPosts";
+import type { StatRow } from "../studioStats";
 import type { H3Settings, ImageSettings, JobRecord } from "../types";
 import { remapJobModels } from "../restore";
 import { comfyFetch } from "./comfy";
 import { config } from "./config";
+import { listMirrored, mirroredOwner } from "./mirror";
 import { deleteFiles } from "./outputs";
 import { withRole } from "./podLink";
 import { saveRefCopy, uploadInput } from "./refs";
@@ -43,11 +49,13 @@ interface Store {
   reels: Reel[];
   verdicts: Record<string, Verdict>;
   settings: StudioSettings;
+  posts: Post[];
+  stats: StatRow[];
 }
 
 const file = (name: keyof Store) => config.dataPath("studio", `${name}.json`);
 
-async function read<K extends keyof Store>(name: K, fallback: Store[K]): Promise<Store[K]> {
+export async function read<K extends keyof Store>(name: K, fallback: Store[K]): Promise<Store[K]> {
   let raw: string;
   try {
     raw = await fs.readFile(file(name), "utf8");
@@ -59,7 +67,7 @@ async function read<K extends keyof Store>(name: K, fallback: Store[K]): Promise
   return JSON.parse(raw) as Store[K];
 }
 
-async function write<K extends keyof Store>(name: K, data: Store[K]) {
+export async function write<K extends keyof Store>(name: K, data: Store[K]) {
   await fs.mkdir(path.dirname(file(name)), { recursive: true });
   const tmp = `${file(name)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data, null, 1));
@@ -68,7 +76,7 @@ async function write<K extends keyof Store>(name: K, data: Store[K]) {
 
 // Lesen–ändern–schreiben nacheinander, sonst überschreiben sich zwei schnelle Klicks
 const g = globalThis as unknown as { __studioLock?: Promise<unknown> };
-function locked<T>(fn: () => Promise<T>): Promise<T> {
+export function locked<T>(fn: () => Promise<T>): Promise<T> {
   const run = (g.__studioLock ?? Promise.resolve()).then(fn, fn);
   g.__studioLock = run.catch(() => {});
   return run;
@@ -107,7 +115,7 @@ export function removeFigure(id: string): Promise<void> {
   });
 }
 
-async function figureOf(id: string): Promise<Figure> {
+export async function figureOf(id: string): Promise<Figure> {
   const fig = (await getFigures()).find((f) => f.id === id);
   if (!fig) throw new StudioError("Figur nicht gefunden");
   return fig;
@@ -181,11 +189,26 @@ export async function chooseStart(id: string, start: StudioFile | null) {
     const folder = startImageFolder(reel.draft.figureId);
     if (start.subfolder !== folder || !resolveOutputFile(start.subfolder, start.filename)) throw new StudioError("Dieses Bild gehört nicht zu den Startbildern der Figur");
   }
-  return patchReel(id, () => ({ start: start && { filename: start.filename, subfolder: start.subfolder } }));
+  return patchReel(id, () => ({ start: start && studioFile(start) }));
+}
+
+/**
+ * Pfad der Datei auf diesem Rechner, null = (noch) nicht hier. Mit Job-ID nie die gleichnamige Datei
+ * eines früheren Pods; wurde die Kopie umbenannt, kommt deren Pfad.
+ */
+export async function locateOutput(f: StudioFile): Promise<string | null> {
+  let { filename } = f;
+  if (f.promptId) {
+    const [own] = await listMirrored((m) => m.promptId === f.promptId && m.subfolder === f.subfolder && (m.filename === f.filename || m.podFilename === f.filename));
+    if (own) filename = own.filename;
+    else if (((await mirroredOwner(f)) ?? f.promptId) !== f.promptId) return null;
+  }
+  const abs = resolveOutputFile(f.subfolder, filename);
+  return abs && (await fs.access(abs).then(() => true, () => false)) ? abs : null;
 }
 
 async function readOutput(f: StudioFile): Promise<Buffer> {
-  const abs = resolveOutputFile(f.subfolder, f.filename);
+  const abs = await locateOutput(f);
   const local = abs ? await fs.readFile(abs).catch(() => null) : null;
   if (local) return local;
   // Noch nicht auf den Server kopiert → direkt vom Bild-Pod
@@ -209,7 +232,13 @@ export async function startVideo(id: string, opts: { useCamera?: boolean } = {})
   await saveRefCopy(image, data);
   const settings = await withRole("video", async () => {
     await uploadInput(image, data);
-    return onThisPod("video", reelVideoSettings(fig, reel.draft, { image, cameraVideo: cameraVideo || undefined }), await videoListsHere());
+    const lists = await videoListsHere();
+    const s = reelVideoSettings(fig, reel.draft, { image, cameraVideo: cameraVideo || undefined });
+    if (reel.draft.swap) {
+      const lora = lists.video.lora?.find((n) => n.split(/[\\/]/).pop()!.toLowerCase().startsWith(SWAP_LORA));
+      if (lora) s.loras = [{ ...s.loras[0], name: lora }];
+    }
+    return onThisPod("video", s, lists);
   });
   const result = await submitVideoJob(settings);
   return { result, reel: await patchReel(id, (r) => ({ videoJobs: [...r.videoJobs, result.promptId].slice(-40) })) };
@@ -219,14 +248,16 @@ export async function startVideo(id: string, opts: { useCamera?: boolean } = {})
 
 export const getVerdicts = () => read("verdicts", {});
 
-const studioFile = (f: Partial<StudioFile> | undefined): StudioFile => {
-  const out = { filename: String(f?.filename ?? ""), subfolder: String(f?.subfolder ?? "") };
+/** Nur vorhandene Dateien des eigenen Ausgabeordners */
+export const studioFile = (f: Partial<StudioFile> | undefined): StudioFile => {
+  const promptId = cleanPromptId(f?.promptId);
+  const out: StudioFile = { filename: String(f?.filename ?? ""), subfolder: String(f?.subfolder ?? ""), ...(promptId ? { promptId } : {}) };
   if (!isStudioFolder(out.subfolder) || !resolveOutputFile(out.subfolder, out.filename)) throw new StudioError("Datei gehört nicht zum Bereich „KI Influencer“");
   return out;
 };
 
 export function setVerdict(f: Partial<StudioFile>, verdict: unknown): Promise<Record<string, Verdict>> {
-  const key = fileKey(studioFile(f));
+  const key = clipKey(studioFile(f));
   if (verdict !== null && !VERDICTS.includes(verdict as Verdict)) throw new StudioError("Unbekannte Bewertung");
   return locked(async () => {
     const all = { ...(await read("verdicts", {})) };
@@ -238,16 +269,28 @@ export function setVerdict(f: Partial<StudioFile>, verdict: unknown): Promise<Re
 }
 
 export async function removeStudioFiles(list: Partial<StudioFile>[]) {
-  const files = (Array.isArray(list) ? list : []).map(studioFile);
-  if (!files.length) throw new StudioError("Keine Dateien gewählt");
+  const all = (Array.isArray(list) ? list : []).map(studioFile);
+  if (!all.length) throw new StudioError("Keine Dateien gewählt");
+  // Gehört der Name hier einem anderen Job, ist die gewählte Datei noch nicht kopiert → stehen lassen
+  const waiting: string[] = [];
+  const files: StudioFile[] = [];
+  for (const f of all) {
+    const abs = await locateOutput(f);
+    const owner = abs || !f.promptId ? null : await mirroredOwner(f);
+    if (owner && owner !== f.promptId) waiting.push(`${f.filename}: noch nicht vom Pod kopiert`);
+    else files.push(abs ? { ...f, filename: path.basename(abs) } : f);
+  }
+  const planned = (await read("posts", [])).filter((p) => !p.done && files.some((f) => clipKey(f) === clipKey(p.file)));
+  if (planned.length) throw new StudioError(`Dazu gibt es noch einen offenen Post: ${planned.map((p) => p.file.filename).join(", ")}`);
   const result = await deleteFiles(files);
   await locked(async () => {
+    const clips = new Set(files.map(clipKey));
     const gone = new Set(files.map(fileKey));
-    await write("verdicts", Object.fromEntries(Object.entries(await read("verdicts", {})).filter(([k]) => !gone.has(k))));
+    await write("verdicts", Object.fromEntries(Object.entries(await read("verdicts", {})).filter(([k]) => !clips.has(k))));
     const reels = await read("reels", []);
     if (reels.some((r) => r.start && gone.has(fileKey(r.start)))) await write("reels", reels.map((r) => (r.start && gone.has(fileKey(r.start)) ? { ...r, start: null } : r)));
   });
-  return result;
+  return { ...result, failed: [...result.failed, ...waiting] };
 }
 
 export const getStudioSettings = (): Promise<StudioSettings> => read("settings", { cameraVideo: "" });

@@ -24,7 +24,7 @@ beforeAll(() => {
   add("krea2/mitte", 300, t0 + 86_400_000);
   add("anima/neu", 190, t0 + 2 * 86_400_000);
   add("video", 10, t0 + 3 * 86_400_000, "video");
-  add("influencer/jade/reels/2026-11-24", 4, t0 + 4 * 86_400_000, "video");
+  add("ki-influencer/jade/reels/2026-11-24", 4, t0 + 4 * 86_400_000, "video");
   mkdirSync(root, { recursive: true });
   writeFileSync(path.join(root, "outputs-index.json"), JSON.stringify({ files, prompts: [] }));
   Object.assign(process.env, { DATA_DIR: root, OUTPUT_DIR: out, SERVER_MODE: "1" });
@@ -74,12 +74,12 @@ describe("Galerie zeigt alle Bilder", () => {
 
 describe("Bereich „KI Influencer“ ist getrennt", () => {
   it("taucht in der Galerie nie auf, auch nicht über den Ordnernamen", async () => {
-    expect((await get("limit=1000")).items.some((i) => i.subfolder.startsWith("influencer"))).toBe(false);
+    expect((await get("limit=1000")).items.some((i) => i.subfolder.startsWith("ki-influencer"))).toBe(false);
     expect((await get("folder=influencer&limit=1000")).items).toHaveLength(0);
   });
   it("mit studio=1 kommen nur dessen Dateien", async () => {
     const r = await get("studio=1&kind=video&limit=1000");
     expect(r.items).toHaveLength(4);
-    expect(r.items.every((i) => i.subfolder.startsWith("influencer/jade/reels"))).toBe(true);
+    expect(r.items.every((i) => i.subfolder.startsWith("ki-influencer/jade/reels"))).toBe(true);
   });
 });
