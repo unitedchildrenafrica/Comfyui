@@ -534,6 +534,11 @@ export default function GalleryPage() {
           ↻ Gelöschte Sets neu generieren
         </Link>
       )}
+      {kind !== "fav" && (
+        <Link href="/galerie/vom-pod" className="block px-1 text-sm text-accent underline">
+          ⤓ Gelöschten Ordner vom Pod zurückholen
+        </Link>
+      )}
       {manage && (
         <section className="card space-y-2 p-3">
           <p className="text-sm text-muted">Bilder antippen zum Auswählen. Unten herunterladen, löschen oder mit ✅ nach Check kopieren.</p>

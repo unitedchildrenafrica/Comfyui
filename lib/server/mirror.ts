@@ -240,6 +240,95 @@ export function startMirrorLoop() {
   mirrorPending();
 }
 
+export interface PodFile {
+  filename: string;
+  subfolder: string;
+  kind: "image" | "video";
+  /** Größe auf dem Pod (Bytes) – daran wird erkannt, ob dieselbe Datei hier schon liegt */
+  size: number;
+  promptId: string;
+  timestamp: number;
+  durationMs: number | null;
+}
+
+/**
+ * Dateien, die noch auf dem Pod liegen, (wieder) auf den Server holen – auch solche, die hier gelöscht
+ * wurden: Der Vermerk „gelöscht“ fällt weg, sobald die Datei da ist. Läuft im Kontext des Pods (withPod).
+ * Liegt unter dem Namen schon eine andere Datei (anderer Pod, gleiche Zählung), bekommt die geholte
+ * einen eindeutigen Namen, statt sie zu überschreiben.
+ */
+export async function fetchPodFiles(
+  files: PodFile[],
+  onFile: (result: "fetched" | "present" | "failed", f: PodFile, error?: string) => void,
+  parallel = 3,
+): Promise<void> {
+  const idx = await index();
+  const sizeOf = (abs: string) => fs.stat(abs).then((s) => s.size, () => -1);
+  // früher unter eigenem Namen gespiegelt: Pod-Name → Namen hier
+  const renamed = new Map<string, string[]>();
+  for (const m of Object.values(idx.files)) {
+    if (!m.podFilename) continue;
+    const k = key({ subfolder: m.subfolder, filename: m.podFilename });
+    renamed.set(k, [...(renamed.get(k) ?? []), m.filename]);
+  }
+  const put = (f: PodFile, filename: string) => {
+    idx.files[key({ subfolder: f.subfolder, filename })] = {
+      filename,
+      subfolder: f.subfolder,
+      type: "output",
+      kind: f.kind,
+      promptId: f.promptId,
+      timestamp: f.timestamp || Date.now(),
+      durationMs: f.durationMs,
+      ...(filename !== f.filename ? { podFilename: f.filename } : {}),
+    };
+    if (idx.deletedAt) {
+      delete idx.deletedAt[key(f)];
+      delete idx.deletedAt[key({ subfolder: f.subfolder, filename })];
+    }
+    saveSoon();
+  };
+  const one = async (f: PodFile) => {
+    const abs = resolveOutputFile(f.subfolder, f.filename);
+    if (!abs) throw new Error("ungültiger Name");
+    // liegt schon hier (unter dem eigenen oder einem früher vergebenen Namen)?
+    for (const name of [f.filename, ...(renamed.get(key(f)) ?? [])]) {
+      const there = resolveOutputFile(f.subfolder, name);
+      if (!there || (await sizeOf(there)) !== f.size) continue;
+      // auf der Platte, aber nicht (mehr) im Index → wieder eintragen, sonst zeigt die Galerie sie nicht
+      if (!idx.files[key({ subfolder: f.subfolder, filename: name })]) put(f, name);
+      return "present" as const;
+    }
+    // Name hier schon belegt (andere Datei) → eindeutigen Namen nehmen
+    let name = f.filename;
+    for (let n = 0; (await sizeOf(resolveOutputFile(f.subfolder, name)!)) >= 0 || (name !== f.filename && idx.files[key({ subfolder: f.subfolder, filename: name })]); n++) {
+      name = uniqueLocalName(f.filename, f.promptId, n);
+    }
+    const dest = resolveOutputFile(f.subfolder, name)!;
+    await download({ filename: f.filename, subfolder: f.subfolder, type: "output" }, dest);
+    const got = await sizeOf(dest);
+    if (got !== f.size) {
+      await fs.rm(dest, { force: true }).catch(() => {});
+      throw new Error(`unvollständig angekommen (${got} von ${f.size} Bytes)`);
+    }
+    put(f, name);
+    return "fetched" as const;
+  };
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.max(1, Math.min(parallel, files.length)) }, async () => {
+      while (next < files.length) {
+        const f = files[next++];
+        try {
+          onFile(await one(f), f);
+        } catch (err) {
+          onFile("failed", f, (err as Error).message);
+        }
+      }
+    }),
+  );
+}
+
 /** Gespiegelte Dateien, die noch auf der Platte liegen – neueste zuerst. */
 export async function listMirrored(only?: (f: MirroredFile) => boolean): Promise<MirroredFile[]> {
   const idx = await index();
