@@ -6,8 +6,9 @@ const CV = "https://civitai.red/api/download/models";
 
 /** [Dateiname, Pfad hinter /api/download/models/] */
 const SETUP_LORAS: [string, string][] = [
-  // Bild-LoRAs lädt das Setup keine; Krea-2-LoRAs stehen in BUILTIN_MODEL_LINKS (lib/server/modelRegistry.ts)
+  // Krea-2-LoRAs, die das Setup nicht lädt, stehen in BUILTIN_MODEL_LINKS (lib/server/modelRegistry.ts)
   // Video (MiniMax H3)
+  ["h3_realism_slider.safetensors", "3421124?fileId=3315156"],
   ["MysticXXXV4.safetensors", "3266628?fileId=3150341"],
   // Motion-LoRAs für „Bild animieren“ (H3), liegen in loras/MiniMaxH3 – siehe H3A_LORAS in lib/animateH3.ts
   ["H3_Slop_Twerk_LoRa_V0.2_epoch_6.safetensors", "3283175?fileId=3167429"],
@@ -46,6 +47,10 @@ const HF = "https://huggingface.co";
 
 export const SETUP_LORA_LINKS: { filename: string; url: string }[] = [
   ...SETUP_LORAS.map(([filename, p]) => ({ filename, url: `${CV}/${p}` })),
+  // Auf jedem Pod (KI Influencer): zwei für Krea 2, eine für H3
+  { filename: "look_candid.safetensors", url: `${HF}/RunningHubAI/rh-candid-snapshot-realism-lora/resolve/main/krea2-s3lfie-r3alism-9.safetensors` },
+  { filename: "inline-skin-lora-krea-2-raw.safetensors", url: `${HF}/inlineresearch/skin-lora-krea-2-raw/resolve/main/inline-skin-lora-krea-2-raw.safetensors` },
+  { filename: "h3_realism_people.safetensors", url: `${HF}/fal/MiniMax-H3-Realism-People-LoRA/resolve/main/h3-realism-people-t2v-i2v-r2v.safetensors` },
   { filename: "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors", url: `${HF}/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors` },
   ...["minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors"].map((filename) => ({
     filename,

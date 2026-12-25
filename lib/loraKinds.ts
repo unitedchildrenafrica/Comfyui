@@ -12,6 +12,8 @@ export const LORA_USES: LoraUse[] = ["image", "video", "both", "krea2"];
 /** LoRAs aus pod/setup.sh – ein Test prüft, dass die Listen zum Skript passen */
 export const SETUP_IMAGE_LORAS: string[] = [];
 export const SETUP_VIDEO_LORAS = [
+  "h3_realism_people.safetensors",
+  "h3_realism_slider.safetensors",
   "MysticXXXV4.safetensors",
   // Motion-LoRAs für „Bild animieren“ (H3), in loras/MiniMaxH3
   "H3_Slop_Twerk_LoRa_V0.2_epoch_6.safetensors",
@@ -42,10 +44,10 @@ export const FORMER_SETUP_VIDEO_LORAS = [
   "FingeringSelf.safetensors",
 ];
 
-/** Krea-2-LoRAs aus pod/setup.sh (Abschnitt „Bilder: Krea 2“) */
-// Krea-LoRAs lädt pod/setup.sh seit LUSTIFY! (NSFW eingebaut) nicht mehr. Erkannt werden Krea-LoRAs
-// trotzdem: Ordner krea2/ oder „krea“ im Namen (siehe classifyLora).
-export const SETUP_KREA_LORAS: string[] = [];
+/** Krea-2-LoRAs aus pod/setup.sh (Abschnitt „LoRAs für jeden Pod“) */
+// NSFW-LoRAs für Krea lädt pod/setup.sh seit LUSTIFY! (NSFW eingebaut) nicht mehr. Andere Krea-LoRAs
+// erkennt classifyLora am Ordner krea2/ oder an „krea“ im Namen.
+export const SETUP_KREA_LORAS = ["look_candid.safetensors", "inline-skin-lora-krea-2-raw.safetensors"];
 
 const KREA_FOLDER = /^krea2?$/i;
 const KREA_NAME = /krea/i;

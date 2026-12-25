@@ -53,9 +53,11 @@ Das ist `GH_TOKEN`.
 
 | Modus | Inhalt |
 |---|---|
-| `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Nova 3DCG, Anima (+ Encoder, VAE), Krea 2 mit LUSTIFY! v10 (+ Encoder), Remacri. Keine Bild-LoRAs |
+| `bilder` | Inspire Pack, Impact Pack + Subpack (ADetailer), WAI v10/v17, Nova 3DCG, Anima (+ Encoder, VAE), Krea 2 mit LUSTIFY! v10 (+ Encoder), Remacri |
 | `video` | MiniMax H3 Singularity **v1.3**: ComfyUI-Update, Custom Nodes (DaSiWa, KJNodes, VHS …), DiT, Text-Encoder, VAEs (fp16 + schnelles int8), TAE, RIFE, H3-LoRAs (inkl. lightx2v-Turbo 4/8 Schritte), x264-Patch |
 | `alles` | beides |
+
+Dazu kommen in **jedem** Modus vier LoRAs für „KI Influencer“ (0,8 GB): `look_candid` und `inline-skin-lora-krea-2-raw` (Krea 2), `h3_realism_people` und `h3_realism_slider` (MiniMax H3).
 
 In jedem Modus startet es außerdem sofort im Hintergrund das Pod-Frontend und den Tunnel (`pod/start-frontend.sh`), schreibt `/workspace/start_comfy.sh` und startet ComfyUI auf Port **18188**. Am Ende prüft es die Nodes und meldet Probleme (optional per Discord). Vorhandene Dateien werden übersprungen, also bei Fehlern einfach nochmal starten.
 

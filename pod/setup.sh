@@ -244,7 +244,7 @@ fi
 # --- Download-Helfer -----------------------------------------------------------------
 CV="https://civitai.red/api/download/models"
 HFH=(--header="Authorization: Bearer ${HF_TOKEN:-}")
-# Öffentliche HF-Repos (Krea 2): Token nur mitschicken, wenn gesetzt
+# Öffentliche HF-Repos (Krea 2, LoRAs für jeden Pod): Token nur mitschicken, wenn gesetzt
 HFO=(); [ -n "${HF_TOKEN:-}" ] && HFO=("${HFH[@]}")
 
 small() { [ "$(stat -c %s "$1" 2>/dev/null || echo 0)" -lt 1000000 ]; }
@@ -295,8 +295,21 @@ dl() {
 # Civitai: Token in der URL (Header scheitert am R2-Redirect)
 civ() { dl "$CV/$1&token=$CIVITAI_TOKEN" "$2" "$3"; }
 
+step "6. LoRAs für jeden Pod (KI Influencer)"
+# In jedem Modus und vor den großen Modellen: zusammen 0,8 GB. Die Dateinamen stehen so in lib/studio.ts.
+HF=https://huggingface.co
+# Krea 2: Handyfoto-Look und Hautstruktur
+dl "$HF/RunningHubAI/rh-candid-snapshot-realism-lora/resolve/main/krea2-s3lfie-r3alism-9.safetensors" \
+   "$M/loras" look_candid.safetensors "${HFO[@]}"
+dl "$HF/inlineresearch/skin-lora-krea-2-raw/resolve/main/inline-skin-lora-krea-2-raw.safetensors" \
+   "$M/loras" inline-skin-lora-krea-2-raw.safetensors "${HFO[@]}"
+# MiniMax H3: Realismus für Videos
+dl "$HF/fal/MiniMax-H3-Realism-People-LoRA/resolve/main/h3-realism-people-t2v-i2v-r2v.safetensors" \
+   "$M/loras" h3_realism_people.safetensors "${HFO[@]}"
+civ "3421124?fileId=3315156" "$M/loras" h3_realism_slider.safetensors
+
 if want bilder; then
-  # Bewusst nicht (mehr) dabei: AniVerse Pony, Pony Diffusion V6, Illu-Merge, Anima Turbo und Bild-LoRAs.
+  # Bewusst nicht (mehr) dabei: AniVerse Pony, Pony Diffusion V6, Illu-Merge, Anima Turbo und die alten Bild-LoRAs.
   # tests/setupLinks.test.ts passt auf, dass sie nicht zurückkommen.
   step "6a. Bilder: SDXL-Checkpoints"
   civ "1367422?fileId=1270636" "$M/checkpoints" wai_illustrious_v10.safetensors
@@ -333,7 +346,6 @@ fi
 
 if want video; then
   step "7a. Video: MiniMax H3 Singularity"
-  HF=https://huggingface.co
   # SINGULARITY (WarmBloodAban) – Ref-Fusion, kein Ref-LoRA nötig. Standard: v1.3 – V2 war im Vergleich
   # deutlich schlechter (Kachel-Hintergründe). SINGULARITY_VERSION=2 lädt nur V2, =beide zusätzlich V2
   # (zuletzt und nur bei genug Platz, siehe 7b2). Fehlende Modelle lädt auch die App per Knopf nach.

@@ -24,8 +24,8 @@ function setupLoras(): { filename: string; url: string }[] {
 
 describe("LoRA-Links aus dem Pod-Setup", () => {
   it("findet die LoRAs in setup.sh", () => {
-    // Mystic XXX V4 + 7 Motion-LoRAs (H3), 3 Turbo-LoRAs – Bild-LoRAs lädt das Setup keine mehr
-    expect(setupLoras()).toHaveLength(11);
+    // Mystic XXX V4 + 7 Motion-LoRAs (H3), 3 Turbo-LoRAs, 4 LoRAs für jeden Pod
+    expect(setupLoras()).toHaveLength(15);
   });
 
   it("jede Setup-LoRA steht mit Link in der Liste", () => {
@@ -55,6 +55,21 @@ describe("Was ein neuer Pod lädt (Wunsch vom 25.12.2026)", () => {
     ["Wan", /\bwan2|umt5/i],
   ])("lädt nie: %s", (_name, re) => {
     expect(loads).not.toMatch(re);
+  });
+
+  it("vier LoRAs kommen auf jeden Pod, egal welcher Modus, und vor den großen Modellen", async () => {
+    const start = loads.indexOf("LoRAs für jeden Pod");
+    const firstMode = loads.indexOf("if want bilder; then\n  step");
+    expect(start).toBeGreaterThan(0);
+    expect(firstMode).toBeGreaterThan(start);
+    const section = loads.slice(start, firstMode);
+    expect(section).not.toMatch(/\bwant\b/);
+    const names = [...section.matchAll(/"\$M\/loras"\s+(\S+\.safetensors)/g)].map((m) => m[1]);
+    expect(names).toEqual(["look_candid.safetensors", "inline-skin-lora-krea-2-raw.safetensors", "h3_realism_people.safetensors", "h3_realism_slider.safetensors"]);
+    // genau die Dateien, die Figuren und Reels im Bereich „KI Influencer“ benutzen
+    const { BUILTIN_FIGURES, REEL_VIDEO_LORAS } = await import("@/lib/studio");
+    const used = new Set([...BUILTIN_FIGURES.flatMap((f) => f.loras.slice(1).map((l) => l.file)), ...REEL_VIDEO_LORAS.map((l) => l.file)]);
+    expect([...used].sort()).toEqual([...names].sort());
   });
 
   it("der Rest bleibt", () => {
