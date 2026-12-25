@@ -1,17 +1,13 @@
 // „Bild animieren“ mit MiniMax H3 (Image-to-Video, Director-Modus I2VA) und Motion-LoRAs.
 // Reine Hilfsfunktionen und Listen (Client + Server). Der Workflow selbst ist der bestehende H3-Export
 // (lib/builders/h3.ts) im Modus I2VA: das Startbild ist das erste Frame (Timeline-Slot 0), dazu der
-// LoRA-Stack und optional die Sigma-Shift-Node. Die Wan-Animation (lib/animate.ts) bleibt unberührt.
+// LoRA-Stack und optional die Sigma-Shift-Node.
 
-import { gifSize } from "./animate";
 import { defaultH3Settings } from "./defaults";
 import { HD_SHORT_DEFAULT, hdSize } from "./hd";
 import { baseName, findAvailable } from "./notes";
 import type { H3Settings } from "./types";
 import type { ModelType } from "./modelLinks";
-
-export type AnimateEngine = "wan" | "h3";
-export const ENGINE_KEY = "pf.animate.engine";
 
 export const H3A_FPS = 24;
 export const H3A_MIN_SECONDS = 2;
@@ -185,6 +181,16 @@ export function h3aSize(imageWidth: number, imageHeight: number): { width: numbe
 export function h3aOutSize(s: Pick<H3AnimateSettings, "imageWidth" | "imageHeight" | "hd">): { width: number; height: number } {
   const base = h3aSize(s.imageWidth, s.imageHeight);
   return s.hd ? hdSize(base.width, base.height, HD_SHORT_DEFAULT) : base;
+}
+
+/** Längere Seite des kleinen GIFs – hält die Datei klein genug zum Teilen */
+export const GIF_MAX_SIDE = 512;
+
+/** GIF-Größe: längere Seite GIF_MAX_SIDE, gerade Zahlen */
+export function gifSize(width: number, height: number) {
+  const f = Math.min(1, GIF_MAX_SIDE / Math.max(width, height));
+  const even = (v: number) => Math.max(2, Math.round((v * f) / 2) * 2);
+  return { width: even(width), height: even(height) };
 }
 
 /** Größe des GIFs, null = keins */

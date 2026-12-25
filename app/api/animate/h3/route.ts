@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
 import { type H3AnimateSettings, h3aOutSize } from "@/lib/animateH3";
-import { AnimateInputError } from "@/lib/server/animate";
-import { animateH3Status, checkAnimateH3, submitAnimateH3Job } from "@/lib/server/animateH3";
+import { AnimateInputError, animateH3Status, checkAnimateH3, submitAnimateH3Job } from "@/lib/server/animateH3";
 import { clearNodeInfoCache } from "@/lib/server/comfy";
 import { badRequest, errorResponse } from "@/lib/server/http";
 

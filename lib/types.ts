@@ -1,6 +1,5 @@
 // Gemeinsame Typen für Client und Server
 
-import type { AnimateSettings } from "./animate";
 
 export type ImageGenerator = "wai" | "pony" | "anima" | "krea2";
 
@@ -181,14 +180,19 @@ export interface H3Settings {
   animate?: import("./animateH3").H3AnimateSettings;
 }
 
+/** Was von den Einstellungen alter Wan-Clips noch gelesen wird (Prompt-Export) */
+export interface OldWanSettings {
+  prompt: string;
+}
+
 export interface JobRecord {
   promptId: string;
   /** Server-Modus: Pod, auf dem der Job eingereiht wurde */
   podId?: string;
   kind: "image" | "video";
-  /** "wan" = Animieren (Bild → Video mit Wan 2.2) */
+  /** "wan" = alte Animation aus Wan 2.2: läuft nicht mehr, die Clips bleiben in der Galerie */
   generator: ImageGenerator | "h3" | "wan";
-  settings: ImageSettings | H3Settings | AnimateSettings;
+  settings: ImageSettings | H3Settings | OldWanSettings;
   prompt?: PromptItem;
   seed: number;
   batchId?: string;

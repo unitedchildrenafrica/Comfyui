@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { JobRecord } from "@/lib/types";
 
 // Galerie: Server-Modus mit 700 gespiegelten Bildern (3 große Batches) – früher kamen nur die neuesten 500.
 const root = mkdtempSync(path.join(tmpdir(), "galerie-"));
@@ -69,6 +70,18 @@ describe("Galerie zeigt alle Bilder", () => {
     expect(v.items).toHaveLength(10);
     const img = await get("kind=image&folder=krea2&limit=500");
     expect(img.items).toHaveLength(300);
+  });
+});
+
+describe("Alte Animationen aus Wan 2.2", () => {
+  it("bleiben in der Galerie, bieten aber keine Einstellungen zum Übernehmen an", async () => {
+    const { saveJob } = await import("@/lib/server/store");
+    const base = { kind: "video" as const, settings: { prompt: "she waves" }, seed: 5, label: "Winken", createdAt: t0 };
+    await saveJob({ ...base, promptId: "video-0", generator: "wan" });
+    await saveJob({ ...base, promptId: "video-1", generator: "h3" } as unknown as JobRecord);
+    const items = (await get("kind=video&limit=300")).items as unknown as { promptId: string; label: string; hasSettings: boolean }[];
+    expect(items.find((i) => i.promptId === "video-0")).toMatchObject({ label: "Winken", hasSettings: false });
+    expect(items.find((i) => i.promptId === "video-1")).toMatchObject({ label: "Winken", hasSettings: true });
   });
 });
 

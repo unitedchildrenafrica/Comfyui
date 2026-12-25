@@ -137,7 +137,8 @@ export async function GET(req: NextRequest) {
       label: jobs[r.promptId]?.label ?? r.file.filename,
       generator: jobs[r.promptId]?.generator ?? null,
       seed: jobs[r.promptId]?.seed ?? null,
-      hasSettings: !!jobs[r.promptId],
+      // Alte Wan-Clips: das Formular dazu gibt es nicht mehr
+      hasSettings: !!jobs[r.promptId] && jobs[r.promptId]!.generator !== "wan",
     }));
     return Response.json({ items, days, canDelete: canCheck, next: more && rows.length ? galleryCursor(rows[rows.length - 1].timestamp, key(rows[rows.length - 1].file)) : null });
   } catch (err) {

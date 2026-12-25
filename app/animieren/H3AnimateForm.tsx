@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { JobTracker, type Submitted } from "@/components/JobTracker";
 import { ComfyDown, ErrorBox, Field, NodeErrors, NumberInput, ProgressBar, Section, Segmented, Select, Slider, Toggle, WarnBox } from "@/components/ui";
@@ -59,7 +59,8 @@ function promptWarnings(s: H3AnimateSettings): string[] {
   return out;
 }
 
-export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onModelsChanged?: () => void }) {
+/** Seite „Bild animieren“ (MiniMax H3) */
+export function H3AnimateForm() {
   const params = useSearchParams();
   const [s, setS] = useState<H3AnimateSettings>(defaultH3AnimateSettings);
   const [loaded, setLoaded] = useState(false);
@@ -118,11 +119,6 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
   useEffect(() => {
     const stored = loadLocal<{ s: H3AnimateSettings; lastSeed: number | null }>(STORAGE_KEY, { s: defaultH3AnimateSettings(), lastSeed: null });
     const restored = { ...defaultH3AnimateSettings(), ...stored.s };
-    // Noch kein eigenes Startbild: das aus dem Wan-Formular übernehmen (gleicher input-Ordner)
-    if (!restored.image) {
-      const wan = loadLocal<{ s?: { image?: string; imageWidth?: number; imageHeight?: number } }>("pf.animate.v1", {});
-      if (wan.s?.image) Object.assign(restored, { image: wan.s.image, imageWidth: wan.s.imageWidth ?? 0, imageHeight: wan.s.imageHeight ?? 0 });
-    }
     setS(restored);
     setLastSeed(stored.lastSeed);
     if (restored.image) setPreview(viewUrl(splitName(restored.image)));
@@ -180,10 +176,9 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
   useEffect(() => {
     if (wasDownloading.current && !downloading) {
       loadStatus(true);
-      onModelsChanged?.();
     }
     wasDownloading.current = downloading;
-  }, [downloading, loadStatus, onModelsChanged]);
+  }, [downloading, loadStatus]);
 
   const loadModels = async () => {
     setDlErrors([]);
@@ -268,7 +263,6 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
     return (
       <main className="page">
         <h1 className="text-xl font-semibold">Bild animieren</h1>
-        {top}
         <ComfyDown onRetry={() => loadStatus(true)} />
       </main>
     );
@@ -281,7 +275,6 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
           ← Video
         </Link>
       </div>
-      {top}
       <p className="text-sm text-muted">MiniMax H3 · Das Bild ist das erste Frame, Motion-LoRAs steuern die Bewegung. Ergebnis als MP4 mit Ton, {H3A_FPS} fps.</p>
 
       {statusError && !statusError.comfyDown && <ErrorBox>{statusError.message}</ErrorBox>}
@@ -338,7 +331,7 @@ export function H3AnimateForm({ top, onModelsChanged }: { top?: ReactNode; onMod
               ↻
             </button>
           </div>
-          <p className="text-xs text-muted">Lädt nur Dateien für MiniMax H3 (nichts von Wan). LoRAs kommen von Civitai mit dem Token des Pods.</p>
+          <p className="text-xs text-muted">Lädt nur Dateien für MiniMax H3. LoRAs kommen von Civitai mit dem Token des Pods.</p>
         </div>
       )}
 

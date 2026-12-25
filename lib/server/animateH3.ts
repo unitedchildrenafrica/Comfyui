@@ -23,13 +23,15 @@ import type { ApiWorkflow } from "../builders/common";
 import { H3_DIT_EROS } from "../defaults";
 import { HD_DENOISE, HD_UPSCALER, HD_UPSCALE_NODE, hdScale, pickUpscaleModel } from "../hd";
 import { findAvailable } from "../notes";
-import { AnimateInputError } from "./animate";
 import { comboValues, getNodeInfo, queuePrompt } from "./comfy";
 import { getClientId, registerPromptNodes } from "./events";
 import { currentPod, serverMode, withRole } from "./podLink";
 import { ensureRefsOnPod } from "./refs";
 import { saveJob } from "./store";
 import { randomSeed } from "./submit";
+
+/** Fehler in den Eingaben – die Route antwortet mit 400 und dem Text */
+export class AnimateInputError extends Error {}
 
 /** Befehl auf dem Pod, der ComfyUI und die Node-Pakete aktualisiert */
 export const RELOAD_NODES = "bash /workspace/setup.sh video";

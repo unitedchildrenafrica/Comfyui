@@ -206,31 +206,16 @@ Technik: **MEGAcmd** (Paket `megacmd`, von Mega selbst; `server/setup-server.sh`
 
 Aussortierte Dateien liegen noch 7 Tage im Papierkorb des Sets (`.trash`), danach löscht die App sie; „tippen zum endgültigen Löschen“ leert ihn sofort. 🗑 an der Karte löscht das ganze Set.
 
-### 6e. Bild animieren (Wan 2.2, bei Bedarf)
+### 6e. Bild animieren mit MiniMax H3 (Image-to-Video, Motion-LoRAs)
 
-Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, eine **Vorlage** (Pose → Bewegung) antippen, **Animieren**. Heraus kommt ein MP4 (16 fps, mit RIFE 32 fps) und auf Wunsch zusätzlich ein GIF (längere Seite 512 px). Beides landet in der Galerie unter `animieren/<Datum>/`.
-
-- **Modelle bei Bedarf:** Wan 2.2 I2V 14B (fp8, High- und Low-Noise), umt5-Text-Encoder, VAE und die 4-Step-Lightning-LoRAs (zusammen etwa 38 GB) liegen nicht im Setup. Fehlen sie auf dem Video-Pod, zeigt die Seite **⬇ Modelle laden** an. Geladen wird über den normalen Modell-Download, einmal pro Pod (Liste in `lib/animate.ts`).
-- **Lightning 1022:** Die 4-Step-LoRAs sind die Oktober-Version von lightx2v (`lightx2v/Wan2.2-Distill-Loras`, `…_lora_rank64_lightx2v_4step_1022`). Die alte v1 machte Bewegungen steif und wie Zeitlupe. Auf Pods mit den alten Dateien zeigt die Seite **⬇ Modelle laden** (2 Dateien, ca. 1,4 GB).
-- **Mehr Bewegung** (Standard aus): 1 Schritt auf dem High-Noise-Modell **ohne** Lightning mit CFG 2 vorab (dritter KSampler, Node `9311`, Motion-LoRAs dort direkt auf Node `1`). Mit 2 Schritten bei CFG 3.5 war es zu hektisch. Nur einschalten, wenn es mit 1022 noch nach Zeitlupe aussieht.
-- **Flüssigkeit (RIFE)**: Aus / 32 fps (Standard). `FrameInterpolate` ×2 mit `rife_v4.26` hinter dem VAE-Decode, MP4 und GIF mit 32 fps. ×3 (48 fps) „schwamm“ und ist raus. Ohne RIFE auf dem Pod bleibt es bei 16 fps (RIFE kommt mit Setup „video“).
-- **Mund ruhig** (Standard an): Wan lässt Figuren gern reden. Bei Lightning ist CFG 1, da wirkt der Negativ-Prompt eigentlich nicht. **NAG** (`WanVideoNAG` aus KJNodes, Nodes `9500`/`9501` zwischen Shift und den Lightning-Samplern, `nag_scale` 11, alpha 0.25, tau 2.5) macht ihn trotzdem wirksam; die Mund-Begriffe hängen an Node `10`. Dazu kommt ein positiv formulierter Satz an den Prompt („The lips stay gently closed and relaxed …“), keine Wörter wie „talking“ im positiven Prompt. Regler **NAG-Stärke** 0–20: Mund bewegt sich noch → 15, über ~20 Artefakte. Ohne KJNodes wirkt nur der Satz.
-- **Prompt-Regeln:** Bewegung mit Tempo beschreiben (slowly, gently, smooth continuous motion). Keine Wörter, die Sprechen auslösen (says, speaks, sings, laughs, whispers, „expressive face“). Ausdruck über Augen und Kopf („soft smile with closed lips“). Weiteres Feintuning, falls nötig: Schritte 6 statt 4, oder Shift auf High 5 → 3, wenn es zu unruhig ist (noch nicht in der App).
-- **Vorlagen** liegen in `DATA_DIR/animate-templates.json`: Name, Hinweis, wozu das Bild passen sollte, Bewegungs-Prompt, Motion-LoRAs (je High- und Low-Datei plus Stärke) und Dauer. Zwei leere Vorlagen sind vorbereitet, Prompt und LoRAs trägst du selbst ein und speicherst sie mit „In … speichern“.
-- **Motion-LoRAs** für Wan 2.2 bestehen meist aus zwei Dateien. Wählst du die High-Datei, sucht die App die passende Low-Datei selbst heraus. Laden lassen sie sich über „Modelle laden“ als Video-LoRA.
-- **Vorlagen mit Grok:** Anleitung zum Kopieren in [`docs/grok-animieren.md`](docs/grok-animieren.md). Grok liefert einen JSON-Block, den „📋 Vorlage einfügen“ übernimmt. LoRAs mit Link, die auf dem Pod fehlen, lassen sich mit einem Tipp über die Modelle-Seite nachladen.
-- Workflow: `workflows/WAN22_I2V.json`, Builder: `lib/builders/wan.ts`. Gerechnet wird auf dem Video-Pod; der braucht VideoHelperSuite (Setup „video“ oder „alles“).
-
-### 6f. Bild animieren mit MiniMax H3 (Image-to-Video, Motion-LoRAs)
-
-Oben auf der Seite **Bild animieren** steht ein Umschalter **WAN 2.2 | MiniMax H3**. Die zuletzt gewählte Engine bleibt gemerkt, darunter steht je Engine „bereit“ oder „fehlt: …“. Wan bleibt, wie es war. Die H3-Seite hat ein eigenes Formular:
+Unter **Video → 🎞️ Bild animieren** (`/animieren`), oder in der Galerie bei einem Bild über **🎞️ Animieren**: Startbild hochladen, ein **Preset** antippen, **Animieren**. Heraus kommt ein MP4 mit Ton und auf Wunsch zusätzlich ein GIF. Wan 2.2 gab es hier früher auch, das ist seit Dezember 2026 raus. Alte Wan-Clips bleiben in der Galerie, nur „Einstellungen übernehmen“ geht bei ihnen nicht mehr.
 
 - **Workflow:** der bestehende H3-Export (`workflows/MiniMaxH3WF.json`) im Director-Modus **I2VA** – das Startbild ist das erste Frame (Timeline-Slot 0). Dazu der LoRA-Stack und vor dem Guider die Node `MiniMaxH3SigmaShift`. Code: `lib/animateH3.ts`, `lib/builders/h3.ts` (Feld `sigmaShift`), `lib/server/animateH3.ts`.
 - **Modell:** `10Eros_Max_h3_8stepTURBO_beta7_int8HQ` (Turbo eingebaut, keine Turbo-LoRA), 8 Schritte, Sigma-Shift 6/4, euler/simple, ohne CFG. Alle Werte lassen sich im Formular ändern; die Modellseite von beta7 nennt als Start 12/3.
 - **Auflösung:** aus dem Startbild, kurze Seite 768, beide Seiten durch 32 teilbar. Dauer 2–15 s, 24 fps, mit Ton. Die Clips liegen unter `animieren/<Datum>/`.
 - **Presets:** ein Tipp setzt LoRA, Stärke und Trigger – je eins für Slop Twerk, Ass Jiggle, Breast Play & Jiggle, Messy Blowjob, Throat Time, Icy Ass Spank, Fingering, dazu „Jiggle + Twerk“ und „Blowjob + Throat“ (je 0.7) und „Brüste kneten“ ohne LoRA. Mit Mystic XXX V4 (1.0): „Doggy (vaginal)“, „Missionar POV“, „Vaginal (allgemein)“, „Anal (allgemein)“. Die Werte stehen in `H3A_LORAS` / `H3A_PRESETS`.
 - **LoRAs:** angeboten werden nur H3-LoRAs (Ordner `loras/MiniMaxH3/` und Mystic XXX V4), je mit Schalter und Stärke 0–2. Höchstens zehn gleichzeitig, so viele Plätze hat der LoRA-Stack im Workflow.
-- **⬇ Modelle laden** (nur H3): fehlende Modelle und die sieben Motion-LoRAs nach `…/MiniMaxH3/`, unter dem Originalnamen. Vorher fragt die App den Pod, was schon da ist, zeigt den freien Speicher und warnt, wenn danach weniger als 20 GB frei bleiben. Wan-Dateien lädt dieser Knopf nicht, und der Wan-Knopf lädt nichts von H3.
+- **⬇ Modelle laden** (nur H3): fehlende Modelle und die sieben Motion-LoRAs nach `…/MiniMaxH3/`, unter dem Originalnamen. Vorher fragt die App den Pod, was schon da ist, zeigt den freien Speicher und warnt, wenn danach weniger als 20 GB frei bleiben.
 - **Workflow gegen den Pod prüfen:** baut den Workflow, vergleicht Node-Klassen, Eingänge und Dateien mit `/object_info` des Video-Pods und bietet das Ergebnis als API-JSON zum Speichern an. Fehlt eine Node, nennt die Seite den Befehl `bash /workspace/setup.sh video`.
 - **1080p und GIF:** Unter „Einstellungen“ gibt es die Auflösung **768 / 1080p** und den Schalter **Zusätzlich als GIF** (Größe „klein, 512 px“ als Standard oder „voll“ wie das Video). 1080p rechnet den Clip weiter in 768 und hängt im selben Job den Hochskalier-Durchgang von „In HD neu erstellen“ an (`DaSiWaH3TiledUpscale` + Latent-Upscaler, den „Modelle laden“ mitlädt). Das GIF schreibt VideoHelperSuite aus den fertigen Bildern (24 fps, ohne Ton) neben das MP4. Ein 1080p-GIF wird sehr groß; die Seite zeigt eine grobe Schätzung.
 - **Neue Pods:** `pod/setup.sh video` lädt an Video-LoRAs nur noch Mystic XXX V4 und die sieben Motion-LoRAs. Die früheren Setup-LoRAs bleiben als Link unter „Modelle“ nachladbar, falls ein alter Clip sie braucht.
@@ -416,7 +401,5 @@ Ermittelt aus dem Quellcode von `ComfyUI-DaSiWa-Nodes` (`nodes/nodes_minimax_h3_
 - [ ] Anima Turbo v1.2: erstes Bild (8 Schritte, CFG 1)
 - [ ] Ref-Bibliothek: erster Clip mit `Refs:`-Zeile und `<Name>`-Tags auf dem Pod
 - [ ] Ref-Bibliothek: Ordner-Upload am iPhone/iPad (Ordner-Picker und ZIP aus „Dateien“), großer Ordner mit 100+ Bildern
-- [ ] Animieren (Wan 2.2): erster Lauf auf dem Pod – Modelle laden, Dauer pro Clip bei 480p/720p, GIF-Größe
-- [ ] Animieren: Lightning 1022 + NAG auf dem Pod testen (Bewegung, Mund, Zeit pro Clip)
 - [ ] Animieren mit MiniMax H3: erster Lauf auf dem Pod – „Workflow prüfen“, 5-s-Testclip, Shift 6/4 gegen 12/3, Stärken der Motion-LoRAs auf 10Eros
 - [ ] Phase 2: ADetailer (FaceDetailer), Continuity-Fortsetzung, Benachrichtigung bei fertigem Batch

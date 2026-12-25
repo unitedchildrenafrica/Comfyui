@@ -20,4 +20,4 @@
 | Auswertung | Import je Figur aus CSV, Datum mit Schrägstrich gilt als Monat/Tag | So exportiert die Meta Business Suite |
 | Live schalten | Alles im Branch `studio`, `main` und Server unverändert | Der Push auf `main` war in der Sitzung gesperrt, auf one.com hat sie keinen Zugriff. Schritte stehen im `MORGENBERICHT.md` |
 | Ausgabeordner | `ki-influencer` statt `influencer` | Ein vorhandener Ordner mit dem kurzen Namen würde sonst aus der Galerie verschwinden |
-| Wan 2.2 | Nichts gelöscht | Kein Zugriff auf den GPU-Server; steht im Auftrag für die Mac-Sitzung |
+| Wan 2.2 | In der App ganz entfernt (Seite „Bild animieren“ läuft nur noch mit MiniMax H3). Auf dem GPU-Server nichts gelöscht | Wunsch vom 25.12.2026; auf den GPU-Server hat die Sitzung keinen Zugriff |

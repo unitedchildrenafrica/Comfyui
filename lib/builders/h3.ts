@@ -202,11 +202,11 @@ export function buildWorkflow({ settings: input, seed, folder, hires: hiresIn }:
   node(wf, "2568").inputs.quality = s.quality;
   // Clip-Name als Dateiname (der Video-Node hängt _00001, _00002 … an), Ordner bleibt nach Datum
   const clip = safeClipName(s.clipName ?? "");
-  // „Bild animieren“ (H3) legt seine Clips neben die Wan-Animationen
+  // „Bild animieren“ (H3) legt seine Clips unter animieren/ ab
   const out = folder || cleanFolder(s.outFolder ?? "") || (s.animate ? "animieren" : "");
   if (clip || out) node(wf, "2568").inputs.filename_prefix = `${out || "video"}/%date:yyyy-MM-dd%/${clip || "%date:hhmmss%"}`;
   if (s.gif) {
-    // GIF wie bei Wan über VideoHelperSuite. Quelle sind die Bilder vor RIFE (ein GIF mit 48 fps spielen
+    // GIF über VideoHelperSuite. Quelle sind die Bilder vor RIFE (ein GIF mit 48 fps spielen
     // Browser nicht sauber ab). VHS löst nur %year%/%month%/%day% auf – ergibt denselben Datumsordner.
     let frames: [string, number] = ["1512:2671", 0];
     if (s.gif.width && s.gif.height) {

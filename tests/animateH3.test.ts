@@ -8,6 +8,7 @@ import {
   H3A_PRESETS,
   applyH3APreset,
   defaultH3AnimateSettings,
+  gifSize,
   h3aGifBytes,
   h3aGifSize,
   h3aOutSize,
@@ -275,5 +276,12 @@ describe("H3-I2V: Setup und Downloads", () => {
     expect(job.folder).toBe("loras/MiniMaxH3");
     expect(existsSync(path.join(dir, "loras", "MiniMaxH3"))).toBe(true);
     cancelDownload(job.id);
+  });
+});
+
+describe("GIF-Größe", () => {
+  it("längere Seite 512, gerade Zahlen, nie vergrößert", () => {
+    expect(gifSize(832, 480)).toEqual({ width: 512, height: 296 });
+    expect(gifSize(400, 300)).toEqual({ width: 400, height: 300 });
   });
 });

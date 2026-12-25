@@ -850,9 +850,9 @@ export default function GalleryPage() {
               className="btn btn-primary"
               disabled={!current.hasSettings}
               onClick={() => {
-                // „Bild animieren“ hat zwei Engines: Wan und MiniMax H3 (dessen Clips liegen unter animieren/)
+                // Clips aus „Bild animieren“ liegen unter animieren/
                 const animateH3 = current.generator === "h3" && /^animieren(\/|$)/.test(current.subfolder ?? "");
-                const page = current.generator === "wan" ? "animieren?engine=wan&" : animateH3 ? "animieren?engine=h3&" : current.kind === "video" || current.generator === "h3" ? "video?" : "bild?";
+                const page = animateH3 ? "animieren?" : current.kind === "video" || current.generator === "h3" ? "video?" : "bild?";
                 router.push(`/${page}from=${current.promptId}`);
               }}
             >
