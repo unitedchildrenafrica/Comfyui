@@ -6,12 +6,7 @@ const CV = "https://civitai.red/api/download/models";
 
 /** [Dateiname, Pfad hinter /api/download/models/] */
 const SETUP_LORAS: [string, string][] = [
-  // Bilder
-  ["incase_style.safetensors", "436219?fileId=356767"],
-  ["expressiveH.safetensors", "382152?fileId=306661"],
-  ["gothic_neon.safetensors", "398847?fileId=321669"],
-  ["disney_princesses.safetensors", "244808?fileId=189513"],
-  // Krea-2-LoRAs stehen schon in BUILTIN_MODEL_LINKS (lib/server/modelRegistry.ts)
+  // Bild-LoRAs lädt das Setup keine; Krea-2-LoRAs stehen in BUILTIN_MODEL_LINKS (lib/server/modelRegistry.ts)
   // Video (MiniMax H3)
   ["MysticXXXV4.safetensors", "3266628?fileId=3150341"],
   // Motion-LoRAs für „Bild animieren“ (H3), liegen in loras/MiniMaxH3 – siehe H3A_LORAS in lib/animateH3.ts
@@ -25,10 +20,16 @@ const SETUP_LORAS: [string, string][] = [
 ];
 
 /**
- * Video-LoRAs, die das Setup früher geladen hat. Neue Pods bekommen sie nicht mehr; der Link bleibt,
- * damit alte Clips (z. B. „In HD neu erstellen“) sie bei Bedarf mit einem Tipp nachladen können.
+ * LoRAs, die das Setup früher geladen hat. Neue Pods bekommen sie nicht mehr; der Link bleibt,
+ * damit alte Bilder und Clips (z. B. „In HD neu erstellen“) sie bei Bedarf mit einem Tipp nachladen können.
  */
 const FORMER_SETUP_LORAS: [string, string][] = [
+  // Bilder
+  ["incase_style.safetensors", "436219?fileId=356767"],
+  ["expressiveH.safetensors", "382152?fileId=306661"],
+  ["gothic_neon.safetensors", "398847?fileId=321669"],
+  ["disney_princesses.safetensors", "244808?fileId=189513"],
+  // Video
   ["VideoReasoning.safetensors", "3220766?fileId=3102749"],
   ["DoggyStyleLegUp.safetensors", "3303351?fileId=3190549"],
   ["CowGirlBehind.safetensors", "3311202?fileId=3196509"],

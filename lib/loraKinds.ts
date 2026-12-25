@@ -10,7 +10,7 @@ export type LoraTarget = "image" | "video" | "krea2";
 export const LORA_USES: LoraUse[] = ["image", "video", "both", "krea2"];
 
 /** LoRAs aus pod/setup.sh – ein Test prüft, dass die Listen zum Skript passen */
-export const SETUP_IMAGE_LORAS = ["incase_style.safetensors", "expressiveH.safetensors", "gothic_neon.safetensors", "disney_princesses.safetensors"];
+export const SETUP_IMAGE_LORAS: string[] = [];
 export const SETUP_VIDEO_LORAS = [
   "MysticXXXV4.safetensors",
   // Motion-LoRAs für „Bild animieren“ (H3), in loras/MiniMaxH3
@@ -25,6 +25,9 @@ export const SETUP_VIDEO_LORAS = [
   "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
   "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
 ];
+
+/** Bild-LoRAs, die das Setup früher geladen hat – liegen auf älteren Pods noch und bleiben Bild-LoRAs */
+export const FORMER_SETUP_IMAGE_LORAS = ["incase_style.safetensors", "expressiveH.safetensors", "gothic_neon.safetensors", "disney_princesses.safetensors"];
 
 /** Video-LoRAs, die das Setup früher geladen hat – liegen auf älteren Pods noch und bleiben Video-LoRAs */
 export const FORMER_SETUP_VIDEO_LORAS = [
@@ -51,7 +54,7 @@ const IMAGE_FOLDER = /^(bild|bilder|image|images|img|sdxl|pony|illustrious|wai|a
 const VIDEO_NAME = /minimax|(^|[_\-.\s])h3([_\-.\s]|$)|ltx|wan2|wan_2|hunyuan/i;
 
 const lower = (list: string[]) => new Set(list.map((n) => n.toLowerCase()));
-const KNOWN_IMAGE = lower(SETUP_IMAGE_LORAS);
+const KNOWN_IMAGE = lower([...SETUP_IMAGE_LORAS, ...FORMER_SETUP_IMAGE_LORAS]);
 const KNOWN_VIDEO = lower([...SETUP_VIDEO_LORAS, ...FORMER_SETUP_VIDEO_LORAS]);
 const KNOWN_KREA = lower(SETUP_KREA_LORAS);
 

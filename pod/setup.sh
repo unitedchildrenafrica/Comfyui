@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Komplett-Setup für einen neuen Vast.ai-Pod (ComfyUI-Template).
 #
-#   bash setup.sh bilder   WAI/Pony/Anima/Krea 2: Checkpoints, Anima, Krea 2, LoRAs, Remacri, Inspire Pack
+#   bash setup.sh bilder   WAI/Nova/Anima/Krea 2: Checkpoints, Anima, Krea 2, Remacri, Inspire Pack
 #   bash setup.sh video    MiniMax H3 Singularity: Custom Nodes, Modelle, LoRAs
 #   bash setup.sh alles    beides
 #
@@ -38,7 +38,7 @@ GH_REF="${GH_REF:-main}"
 LOG_DIR=/workspace/logs
 FRONTEND_VERSION="1.53.6"   # neuere Frontends (1.55.x) lassen die DaSiWa-Buttons abstürzen
 FAIL=()
-mkdir -p "$LOG_DIR" "$M/.done"
+mkdir -p "$LOG_DIR" "$M"
 step() { echo; echo "===== $*"; }
 
 # --- Pflicht-Variablen prüfen ---------------------------------------------------------
@@ -88,8 +88,8 @@ if [ -n "$Q" ] && [ "${Q%% *}" != "max" ]; then VCPU=$(( ${Q%% *} / ${Q##* } ));
 THREADS=$(( VCPU > 2 ? VCPU - 1 : 1 ))
 echo ">> Modus $MODE (Pod kann: $KIND) | vCPUs $VCPU → Threads $THREADS"
 
-# bilder inkl. Krea 2 (~17 GB: UNet 12,2 + Text-Encoder 4,9)
-NEED=75; want video && NEED=97; [ "$MODE" = alles ] && NEED=167
+# Modelle: bilder ~45 GB, video ~74 GB (inkl. 10Eros-Max), beides ~118 GB – dazu etwas Luft
+NEED=50; want video && NEED=80; [ "$MODE" = alles ] && NEED=125
 FREE=$(df -BG --output=avail /workspace | tail -1 | tr -dc 0-9)
 DISK=$(df -BG --output=size /workspace | tail -1 | tr -dc 0-9)
 DISK_FULL=0
@@ -295,44 +295,22 @@ dl() {
 # Civitai: Token in der URL (Header scheitert am R2-Redirect)
 civ() { dl "$CV/$1&token=$CIVITAI_TOKEN" "$2" "$3"; }
 
-# civj <id?fileId> <ordner> <anzeige> – Originaldateinamen von Civitai übernehmen
-civj() {
-  local key; key=$(echo "$1" | tr -c 'a-zA-Z0-9' '_')
-  if [ -f "$M/.done/$key" ] && [ -f "$(cat "$M/.done/$key")" ]; then echo ">> skip $3"; return; fi
-  if [ "$DISK_FULL" = 1 ]; then echo "-- übersprungen (Festplatte voll): $3"; NOSPACE+=("$3"); return; fi
-  mkdir -p "$2"
-  local f; f=$(cd "$2" && curl -sL --fail -J -O -w "%{filename_effective}" "$CV/$1&token=$CIVITAI_TOKEN")
-  if [ $? = 23 ]; then [ -n "$f" ] && rm -f "${2:?}/$f"; disk_full "$3"; return; fi
-  if [ -n "$f" ] && [ -s "$2/$f" ] && ! small "$2/$f"; then
-    echo ">> $3 → $f"; echo "$2/$f" > "$M/.done/$key"
-  else
-    echo "!! $3 nicht geladen"; FAIL+=("$3")
-  fi
-}
-
 if want bilder; then
+  # Bewusst nicht (mehr) dabei: AniVerse Pony, Pony Diffusion V6, Illu-Merge, Anima Turbo und Bild-LoRAs.
+  # tests/setupLinks.test.ts passt auf, dass sie nicht zurückkommen.
   step "6a. Bilder: SDXL-Checkpoints"
   civ "1367422?fileId=1270636" "$M/checkpoints" wai_illustrious_v10.safetensors
   civ "2883731?fileId=2763986" "$M/checkpoints" wai_illustrious_v17.safetensors
-  civ "982480?fileId=888605"   "$M/checkpoints" aniversePonyXL_v40.safetensors
-  civ "290640?fileId=228616"   "$M/checkpoints" ponyDiffusionV6XL.safetensors
   civ "2744564?fileId=2630962" "$M/checkpoints" nova3DCGXL_ilV90.safetensors
-  civj "1023901?fileId=929617" "$M/checkpoints" "Illu-Merge"
 
   step "6b. Bilder: Anima"
   civ "2945208?fileId=2824391" "$M/diffusion_models" anima-base-v1.0.safetensors
   civ "2945208?fileId=2824387" "$M/text_encoders"    qwen_3_06b_base.safetensors
   civ "2110009?fileId=2004692" "$M/vae"              qwen_image_vae.safetensors
-  # Anima Turbo v1.2 (8 Schritte, CFG 1, Euler) – ersetzt v1.0
-  civ "3497765?fileId=3409358" "$M/diffusion_models" anima-turbo-v1.2.safetensors
 
-  step "6c. Bilder: Remacri-Upscaler + LoRAs"
+  step "6c. Bilder: Remacri-Upscaler"
   dl "https://huggingface.co/FacehugmanIII/4x_foolhardy_Remacri/resolve/main/4x_foolhardy_Remacri.pth" \
      "$M/upscale_models" 4x_foolhardy_Remacri.pth
-  civ "436219?fileId=356767" "$M/loras" incase_style.safetensors
-  civ "382152?fileId=306661" "$M/loras" expressiveH.safetensors
-  civ "398847?fileId=321669" "$M/loras" gothic_neon.safetensors
-  civ "244808?fileId=189513" "$M/loras" disney_princesses.safetensors
 
   step "6d. Bilder: ADetailer-Erkennung (Gesicht, Hände)"
   dl "https://huggingface.co/Bingsu/adetailer/resolve/main/face_yolov8m.pt" "$M/ultralytics/bbox" face_yolov8m.pt
@@ -379,8 +357,6 @@ if want video; then
      "$M/loras" minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors "${HFH[@]}"
   dl "$HF/lightx2v/Minimax-h3-Turbo/resolve/main/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors" \
      "$M/loras" minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors "${HFH[@]}"
-  dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors" \
-     "$M/text_encoders" qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors "${HFH[@]}"
   dl "$HF/Comfy-Org/MiniMax-H3/resolve/main/vae/minimax_h3_video_vae_fp16.safetensors" \
      "$M/vae/MiniMaxH3" minimax_h3_video_vae_fp16.safetensors "${HFH[@]}"
   # Schnellere Video-VAE (int8, ca. 2× schnelleres Decodieren) – in der App unter „Modelle“ wählbar
@@ -542,7 +518,7 @@ echo
 GPU=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -1)
 if [ ${#NOSPACE[@]} -gt 0 ]; then
   FAIL+=("Festplatte voll")
-  MSG="Setup '$MODE' NICHT fertig: FESTPLATTE VOLL (Pod hat ${DISK} GB, nötig ca. $NEED GB) – ${#NOSPACE[@]} Modelle fehlen: ${NOSPACE[*]}. Nochmal starten hilft nicht. Pod löschen und mit mind. $(( NEED + 20 )) GB Disk neu mieten – oder nur einen Teil laden: setup.sh bilder (ca. 75 GB) bzw. setup.sh video (ca. 90 GB)."
+  MSG="Setup '$MODE' NICHT fertig: FESTPLATTE VOLL (Pod hat ${DISK} GB, nötig ca. $NEED GB) – ${#NOSPACE[@]} Modelle fehlen: ${NOSPACE[*]}. Nochmal starten hilft nicht. Pod löschen und mit mind. $(( NEED + 20 )) GB Disk neu mieten – oder nur einen Teil laden: setup.sh bilder (ca. 50 GB) bzw. setup.sh video (ca. 80 GB)."
 elif [ ${#FAIL[@]} -gt 0 ]; then
   MSG="Setup '$MODE' fertig MIT PROBLEMEN: ${FAIL[*]} – Skript nochmal starten (setzt fort)"
 else

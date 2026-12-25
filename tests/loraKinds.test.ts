@@ -7,9 +7,11 @@ const setup = readFileSync(path.join(import.meta.dirname, "../pod/setup.sh"), "u
 
 describe("LoRAs Bild/Video", () => {
   it("kennt genau die LoRAs aus pod/setup.sh", () => {
-    const start = setup.indexOf("Bilder: Remacri-Upscaler + LoRAs");
+    const start = setup.indexOf("Bilder: Remacri-Upscaler");
     const kreaStart = setup.indexOf("Bilder: Krea 2", start);
     const imageSection = setup.slice(start, kreaStart);
+    expect(start).toBeGreaterThan(0);
+    expect(kreaStart).toBeGreaterThan(start);
     const image = [...imageSection.matchAll(/"\$M\/loras" (\S+\.safetensors)/g)].map((m) => m[1]);
     const kreaSection = setup.slice(kreaStart, setup.indexOf("if want video", kreaStart));
     const krea = [...kreaSection.matchAll(/"\$M\/loras" (\S+\.safetensors)/g)].map((m) => m[1]);

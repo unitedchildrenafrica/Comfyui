@@ -24,8 +24,8 @@ function setupLoras(): { filename: string; url: string }[] {
 
 describe("LoRA-Links aus dem Pod-Setup", () => {
   it("findet die LoRAs in setup.sh", () => {
-    // 4 Bild-LoRAs, Mystic XXX V4 + 6 Motion-LoRAs (H3), 3 Turbo-LoRAs
-    expect(setupLoras().length).toBeGreaterThanOrEqual(14);
+    // Mystic XXX V4 + 7 Motion-LoRAs (H3), 3 Turbo-LoRAs – Bild-LoRAs lädt das Setup keine mehr
+    expect(setupLoras()).toHaveLength(11);
   });
 
   it("jede Setup-LoRA steht mit Link in der Liste", () => {
@@ -36,6 +36,41 @@ describe("LoRA-Links aus dem Pod-Setup", () => {
       expect(b!.type).toBe("lora");
       // Krea-Links stehen ohne „?type=Model“ drin – gleicher Download
       expect(b!.url.replace(/\?type=Model$/, ""), l.filename).toBe(l.url.replace(/\?type=Model$/, ""));
+    }
+  });
+});
+
+describe("Was ein neuer Pod lädt (Wunsch vom 25.12.2026)", () => {
+  // Nur Zeilen, die wirklich laden – Kommentare dürfen die Namen nennen
+  const loads = sh.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+
+  it.each([
+    ["AniVerse Pony", /aniverse|982480/i],
+    ["Pony Diffusion", /ponyDiffusion|290640/i],
+    ["Illu-Merge", /illu-?merge|1023901/i],
+    ["Anima Turbo", /anima[-_]turbo|3497765/i],
+    ["Bild-LoRAs", /incase_style|expressiveH|gothic_neon|disney_princesses|436219|382152|398847|244808/i],
+    ["ungenutzter H3-Text-Encoder", /nvfp4_awq/i],
+    ["10Eros-Max beta7 (nur für „Bild animieren“, bei Bedarf per Knopf)", /beta7/i],
+    ["Wan", /\bwan2|umt5/i],
+  ])("lädt nie: %s", (_name, re) => {
+    expect(loads).not.toMatch(re);
+  });
+
+  it("der Rest bleibt", () => {
+    for (const f of [
+      "wai_illustrious_v10.safetensors", "wai_illustrious_v17.safetensors", "nova3DCGXL_ilV90.safetensors", "anima-base-v1.0.safetensors", "qwen_3_06b_base.safetensors",
+      "qwen_image_vae.safetensors", "lustify-v10-krea-turbo-fp8.safetensors", "4x_foolhardy_Remacri.pth", "Minimax-h3_Singularity_ref2va_Pruned_v1.3_int8.safetensors",
+      "10Eros_Max_8stepTurbo_v1.0_ref2va_orthfix_int8.safetensors", "qwen3vl_32b_heretic_minimax_h3_nvfp4.safetensors", "minimax_h3_video_vae_int8_convrot.safetensors",
+    ])
+      expect(loads, f).toContain(f);
+  });
+
+  it("mitgelieferte Presets zeigen nur auf Modelle, die der Pod auch hat", async () => {
+    const { builtinPresets } = await import("@/lib/defaults");
+    for (const [name, p] of Object.entries(builtinPresets())) {
+      const model = p.generator === "wai" || p.generator === "pony" ? p.checkpoint : p.unet;
+      expect(loads, name).toContain(model);
     }
   });
 });

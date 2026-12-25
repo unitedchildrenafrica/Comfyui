@@ -68,15 +68,16 @@ describe("Favoriten überleben das Löschen", () => {
 describe("Presets", () => {
   it("neue eingebaute Presets kommen einmal dazu, gelöschte nicht zurück", async () => {
     const { writeFileSync } = await import("node:fs");
-    // Stand einer älteren Installation: nur die ursprünglichen Presets
-    writeFileSync(path.join(root, "data", "presets.json"), JSON.stringify({ "WAI v10": {}, Pony: {} }));
+    // Installation, die „Nova 3DCG“ noch nicht kennt und „WAI v17“ schon hatte
+    writeFileSync(path.join(root, "data", "presets.json"), JSON.stringify({ "WAI v10": {}, Pony: { checkpoint: "ponyDiffusionV6XL.safetensors" } }));
+    writeFileSync(path.join(root, "data", "presets-builtins-seen.json"), JSON.stringify(["WAI v10", "WAI v17", "Pony"]));
     const { getPresets, deletePreset } = await import("@/lib/server/store");
     const p = await getPresets();
-    expect(p["Anima Turbo"]?.cfg).toBe(1);
-    expect(p["Anima Turbo"]?.unet).toBe("anima-turbo-v1.2.safetensors");
+    expect(p["Nova 3DCG"]?.checkpoint).toBe("nova3DCGXL_ilV90.safetensors");
+    expect(p.Pony?.checkpoint).toBe("ponyDiffusionV6XL.safetensors"); // eigene Presets bleiben, auch wenn das Setup das Modell nicht mehr lädt
     expect(p["WAI v17"]).toBeUndefined(); // vom Nutzer gelöscht → bleibt weg
-    await deletePreset("Anima Turbo");
-    expect((await getPresets())["Anima Turbo"]).toBeUndefined();
+    await deletePreset("Nova 3DCG");
+    expect((await getPresets())["Nova 3DCG"]).toBeUndefined();
   });
 
   it("Presets mit Anima Turbo v1.0 werden auf v1.2 umgestellt", async () => {

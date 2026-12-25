@@ -180,22 +180,19 @@ export const H3_STILL_RESOLUTIONS = [
 ] as const;
 export const H3_STILL_DEFAULT = H3_STILL_RESOLUTIONS[0];
 
+/** Lädt das Setup nicht mehr – nur noch für alte Presets (Umstellung von v1.0) */
 export const ANIMA_TURBO = "anima-turbo-v1.2.safetensors";
 /** Datei, die pod/setup.sh früher für „Anima Turbo“ geladen hat (v1.0) */
 export const ANIMA_TURBO_OLD = "anima_turboV10.safetensors";
 
-/** Vordefinierte Presets (werden beim ersten Start in DATA_DIR angelegt). */
+/**
+ * Vordefinierte Presets (werden beim ersten Start in DATA_DIR angelegt). Nur Modelle, die pod/setup.sh
+ * auch lädt – schon gespeicherte Presets bleiben, wie sie sind.
+ */
 export function builtinPresets(): Record<string, ImageSettings> {
   return {
     "WAI v10": { ...defaultImageSettings("wai"), checkpoint: "wai_illustrious_v10.safetensors" },
     "WAI v17": { ...defaultImageSettings("wai"), checkpoint: "wai_illustrious_v17.safetensors" },
     "Nova 3DCG": { ...defaultImageSettings("wai"), checkpoint: "nova3DCGXL_ilV90.safetensors" },
-    Pony: defaultImageSettings("pony"),
-    "Aniverse Pony": { ...defaultImageSettings("pony"), checkpoint: "aniversePonyXL_v40.safetensors" },
-    // Turbo v1.2, laut Modellseite: 8 Schritte, CFG 1, Euler. CFG 1 = ein Modell-Durchlauf pro Schritt statt zwei
-    "Anima Turbo": (() => {
-      const a = defaultImageSettings("anima");
-      return { ...a, unet: ANIMA_TURBO, steps: 8, cfg: 1, upscale: { ...a.upscale, steps: 6 } };
-    })(),
   };
 }
